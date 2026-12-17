@@ -422,6 +422,48 @@ describe('session restoration', () => {
     await expectLocation('/register')
   })
 
+  it('shows short passwords while typing, blocks submission and clears the error at eight characters', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(authenticationRequiredResponse())
+      .mockResolvedValueOnce(jsonResponse({ token: 'challenge', resendAfter: 60, expiresIn: 600 }, 202))
+    vi.stubGlobal('fetch', fetchMock)
+    renderApplication('/register')
+    const password = await screen.findByLabelText('Пароль')
+    const submit = screen.getByRole('button', { name: 'Создать аккаунт' })
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Логин'), { target: { value: 'new.user' } })
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'new@example.com' } })
+    fireEvent.change(password, { target: { value: '1234567' } })
+    expect(screen.getByRole('alert')).toHaveTextContent('Пароль слишком короткий. Введите не менее 8 символов.')
+    expect(password).toHaveAccessibleDescription(/не менее 8 символов/)
+    expect(password).toBeInvalid()
+    fireEvent.click(submit)
+    expect(password).toHaveFocus()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    fireEvent.change(password, { target: { value: '12345678' } })
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(password).toBeValid()
+    fireEvent.click(submit)
+    expect(await screen.findByLabelText('Код из письма')).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('validates empty and long registration passwords and counts Unicode code points like Go', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(authenticationRequiredResponse())
+    vi.stubGlobal('fetch', fetchMock)
+    renderApplication('/register')
+    const password = await screen.findByLabelText('Пароль')
+    fireEvent.click(screen.getByRole('button', { name: 'Создать аккаунт' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('Введите пароль.')
+    fireEvent.change(password, { target: { value: '🔑'.repeat(7) } })
+    expect(screen.getByRole('alert')).toHaveTextContent('не менее 8 символов')
+    fireEvent.change(password, { target: { value: 'я'.repeat(129) } })
+    expect(screen.getByRole('alert')).toHaveTextContent('не более 128 символов')
+    fireEvent.change(password, { target: { value: '🔑'.repeat(128) } })
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
   it('shows registration validation by field and focuses the first invalid field', async () => {
     const fetchMock = vi
       .fn()
@@ -446,11 +488,11 @@ describe('session restoration', () => {
 
     renderApplication()
     await openRegistrationForm()
-    await fillAndSubmitRegistration('_bad_', 'not-an-email', 'short')
+    await fillAndSubmitRegistration('_bad_', 'not-an-email', 'password')
 
     expect(await screen.findByText('must be a valid username')).toBeInTheDocument()
     expect(await screen.findByText('must be a valid email address')).toBeInTheDocument()
-    expect(screen.getByText('must contain between 8 and 128 characters')).toBeInTheDocument()
+    expect(screen.getByText('Пароль должен содержать от 8 до 128 символов.')).toBeInTheDocument()
     await waitFor(() => expect(screen.getByLabelText('Логин')).toHaveFocus())
   })
 
@@ -743,4 +785,132 @@ it('saves a preset with CSRF, refreshes the user and updates the account image',
  cleanup(); renderApplication('/settings')
  await screen.findByLabelText('Отображаемое имя')
  expect(screen.getAllByRole('link', { name: 'Настройки профиля' })[0].querySelector('img')).toHaveAttribute('src', presetSrc)
+})
+
+describe('account recovery', () => {
+  const challenge = { token: 'private-challenge', expiresIn: 600, resendAfter: 0 }
+
+  it('uses the latest code, validates matching passwords and returns to login without a session', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(authenticationRequiredResponse())
+      .mockResolvedValueOnce(jsonResponse(challenge, 202))
+      .mockResolvedValueOnce(jsonResponse({ ...challenge, token: 'replacement' }, 202))
+      .mockResolvedValueOnce(jsonResponse({ code: 'verification_code_invalid' }, 422))
+      .mockResolvedValueOnce(jsonResponse({ grant: 'temporary-grant' }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    vi.stubGlobal('fetch', fetchMock)
+    renderApplication()
+    fireEvent.click(await screen.findByRole('link', { name: 'Забыли пароль?' }))
+    fireEvent.change(await screen.findByLabelText('Электронная почта'), { target: { value: 'user@example.com' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Получить код' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Отправить код повторно' }))
+    await waitFor(() => expect(screen.getByLabelText('Код из письма')).toBeEnabled())
+    for (const code of ['111111', '012345']) {
+      fireEvent.change(screen.getByLabelText('Код из письма'), { target: { value: code } })
+      fireEvent.click(screen.getByRole('button', { name: 'Подтвердить' }))
+      if (code === '111111') expect(await screen.findByRole('alert')).toHaveTextContent('Код неверный')
+    }
+    expect(JSON.parse(fetchMock.mock.calls[4][1].body)).toEqual({ token: 'replacement', code: '012345' })
+    fireEvent.change(await screen.findByLabelText('Новый пароль'), { target: { value: 'test-password' } })
+    fireEvent.change(screen.getByLabelText('Повторите пароль'), { target: { value: 'wrong-password' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить пароль' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('не совпадают')
+    expect(fetchMock).toHaveBeenCalledTimes(5)
+    fireEvent.change(screen.getByLabelText('Повторите пароль'), { target: { value: 'test-password' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить пароль' }))
+    await expectLocation('/login')
+    expect(await screen.findByRole('status')).toHaveTextContent('Пароль изменён')
+    expect(fetchMock.mock.calls[5][0]).toBe('/api/v1/auth/password-reset/finish')
+    expect(JSON.parse(fetchMock.mock.calls[5][1].body)).toEqual({ grant: 'temporary-grant', password: 'test-password' })
+    expect(screen.getByLabelText('Пароль')).toHaveValue('')
+  })
+
+  it('confirms the saved address using CSRF and preserves edits to profile fields', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ ...authEnvelope, user: { ...authEnvelope.user, emailVerified: false } }))
+      .mockResolvedValueOnce(jsonResponse(challenge, 202))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    vi.stubGlobal('fetch', fetchMock)
+    renderApplication('/settings')
+    const name = await screen.findByLabelText('Отображаемое имя')
+    fireEvent.change(name, { target: { value: 'Черновик' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Подтвердить почту' }))
+    fireEvent.change(await screen.findByLabelText('Код из письма'), { target: { value: '123456' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Подтвердить' }))
+    expect(await screen.findByText('Почта подтверждена')).toBeVisible()
+    expect(name).toHaveValue('Черновик')
+    expect(fetchMock.mock.calls[1][0]).toBe('/api/v1/me/email-verification/start')
+    expect(fetchMock.mock.calls[1][1].body).toBe('{}')
+    expect(fetchMock.mock.calls[2][0]).toBe('/api/v1/me/email-verification/verify')
+    for (const [, init] of fetchMock.mock.calls.slice(1)) {
+      expect(init.headers.get('X-CSRF-Token')).toBe(authEnvelope.csrfToken)
+    }
+  })
+})
+
+describe('account deletion', () => {
+  const deleteAt = '2027-01-16T12:15:00.123456Z'
+  const verified = { ...authEnvelope, user: { ...authEnvelope.user, emailVerified: true } }
+  const pending = { code: 'account_pending_deletion', errors: { deleteAt: [deleteAt] } }
+
+  it('requires a verified email', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(jsonResponse({
+      ...authEnvelope, user: { ...authEnvelope.user, emailVerified: false },
+    }))
+    vi.stubGlobal('fetch', fetchMock)
+    renderApplication('/settings')
+    expect(await screen.findByRole('button', { name: 'Удалить аккаунт' })).toBeDisabled()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the session on a wrong password and only signs out after a valid code', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse(verified))
+      .mockResolvedValueOnce(jsonResponse({ code: 'incorrect_password' }, 422))
+      .mockResolvedValueOnce(jsonResponse({ token: 'delete', expiresIn: 600, resendAfter: 60 }, 202))
+      .mockResolvedValueOnce(jsonResponse({ deleteAt }))
+    vi.stubGlobal('fetch', fetchMock)
+    renderApplication('/settings')
+    fireEvent.click(await screen.findByRole('button', { name: 'Удалить аккаунт' }))
+    expect(screen.getByText('30 дней')).toBeInTheDocument()
+    for (const password of ['wrong', 'correct']) {
+      fireEvent.change(screen.getByLabelText('Текущий пароль'), { target: { value: password } })
+      fireEvent.click(screen.getByRole('button', { name: 'Получить код на почту' }))
+      if (password === 'wrong') expect(await screen.findByText(/Неверный пароль/)).toBeInTheDocument()
+    }
+    const input = await screen.findByLabelText('Код из письма')
+    expect(screen.queryByLabelText('Текущий пароль')).toBeNull()
+    const confirm = screen.getByRole('button', { name: 'Подтвердить удаление' })
+    expect(confirm).toBeDisabled()
+    fireEvent.change(input, { target: { value: '012345' } })
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    fireEvent.click(confirm)
+    await expectLocation('/login')
+    expect(await screen.findByText(/Вы вышли на всех устройствах/)).toBeInTheDocument()
+    expect(fetchMock.mock.calls[2][0]).toBe('/api/v1/me/deletion/start')
+    expect(fetchMock.mock.calls[3][0]).toBe('/api/v1/me/deletion/confirm')
+    expect(JSON.parse(fetchMock.mock.calls[3][1].body)).toEqual({ token: 'delete', code: '012345' })
+    for (const [, init] of fetchMock.mock.calls.slice(1)) {
+      expect(new Headers(init.headers).get('X-CSRF-Token')).toBe(authEnvelope.csrfToken)
+    }
+  })
+
+  it('only resubmits the exact server deadline on explicit restoration', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(authenticationRequiredResponse())
+      .mockResolvedValueOnce(jsonResponse(pending, 409))
+      .mockResolvedValueOnce(jsonResponse(pending, 409))
+      .mockResolvedValueOnce(jsonResponse(verified))
+    vi.stubGlobal('fetch', fetchMock)
+    renderApplication()
+    await fillAndSubmitLogin()
+    expect(await screen.findByText(/Аккаунт ожидает удаления/)).toHaveTextContent('2027')
+    fireEvent.click(screen.getByRole('button', { name: 'Отмена' }))
+    expect(screen.getByLabelText('Пароль')).toHaveValue('')
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    await fillAndSubmitLogin()
+    fireEvent.click(await screen.findByRole('button', { name: 'Восстановить аккаунт' }))
+    await expectLocation('/app')
+    expect(JSON.parse(fetchMock.mock.calls[3][1].body)).toEqual({ username: 'sergey', password: 'password', restoreBefore: deleteAt })
+  })
 })

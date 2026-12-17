@@ -1,7 +1,7 @@
 {
   "name": "planly-mobile",
-  "version": "0.1.24",
-  "androidVersionCode": 25,
+  "version": "0.1.27",
+  "androidVersionCode": 28,
   "private": true,
   "scripts": {
     "sync": "npm --prefix ../web run build && cap sync android",

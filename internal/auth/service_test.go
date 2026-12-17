@@ -11,6 +11,7 @@ import (
 
 type fakeRepository struct {
 	RegistrationStore
+	AccountCodeStore
 	pending            PendingRegistration
 	code               string
 	profile            ProfileUpdate
@@ -33,7 +34,7 @@ type fakeRepository struct {
 	foundUsername      string
 }
 
-func (r *fakeRepository) SendCode(_ context.Context, _ string, code string) error {
+func (r *fakeRepository) SendCode(_ context.Context, _ string, code string, _ CodePurpose) error {
 	r.code = code
 	return nil
 }
@@ -65,7 +66,7 @@ func (repository *fakeRepository) FindUserByUsername(_ context.Context, username
 	return repository.user, repository.findUserErr
 }
 
-func (repository *fakeRepository) CreateSession(_ context.Context, session Session) error {
+func (repository *fakeRepository) CreateSession(_ context.Context, session Session, _ string) error {
 	repository.session = session
 	return repository.createSessionErr
 }

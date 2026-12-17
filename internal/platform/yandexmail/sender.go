@@ -1,4 +1,4 @@
-// Package yandexmail sends registration codes via Yandex Mail over implicit TLS.
+// Package yandexmail sends Planly codes via Yandex Mail over implicit TLS.
 package yandexmail
 
 import (
@@ -12,6 +12,8 @@ import (
 	"net/smtp"
 	"strings"
 	"time"
+
+	"github.com/Dyuzhovsergey/planly/internal/auth"
 )
 
 // Sender connects only to Yandex with a dedicated application password.
@@ -30,7 +32,20 @@ func New(address, password string) (*Sender, error) {
 }
 
 // SendCode bounds the entire SMTP exchange, including the TLS handshake.
-func (s *Sender) SendCode(ctx context.Context, to, code string) error {
+func (s *Sender) SendCode(ctx context.Context, to, code string, purpose auth.CodePurpose) error {
+	subject := ""
+	switch purpose {
+	case auth.RegistrationCode:
+		subject = "подтверждение регистрации"
+	case auth.ResetCode:
+		subject = "сброс пароля"
+	case auth.DeletionCode:
+		subject = "подтверждение удаления аккаунта"
+	case auth.EmailCode:
+		subject = "подтверждение почты"
+	default:
+		return errors.New("unknown code purpose")
+	}
 	addr, err := mail.ParseAddress(to)
 	if err != nil || addr.Address != to || strings.ContainsAny(to, "\r\n") {
 		return errors.New("invalid recipient")
@@ -65,9 +80,9 @@ func (s *Sender) SendCode(ctx context.Context, to, code string) error {
 	if err != nil {
 		return err
 	}
-	body := "Ваш код подтверждения в Planly — " + code + "\r\n\r\nВведите его в течение 10 минут. Никому не сообщайте код.\r\nЕсли вы не регистрировались в Planly, просто проигнорируйте это письмо."
+	body := "Planly — " + subject + "\r\nВаш код — " + code + "\r\n\r\nВведите его в течение 10 минут. Никому не сообщайте код.\r\nЕсли вы не запрашивали код, проигнорируйте это письмо."
 	encoded := base64.StdEncoding.EncodeToString([]byte(body))
-	_, err = fmt.Fprintf(data, "From: Planly <%s>\r\nTo: <%s>\r\nDate: %s\r\nSubject: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n", s.address, to, time.Now().Format(time.RFC1123Z), mime.BEncoding.Encode("UTF-8", "Planly — подтверждение регистрации"))
+	_, err = fmt.Fprintf(data, "From: Planly <%s>\r\nTo: <%s>\r\nDate: %s\r\nSubject: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n", s.address, to, time.Now().Format(time.RFC1123Z), mime.BEncoding.Encode("UTF-8", "Planly — "+subject))
 	if err != nil {
 		return err
 	}

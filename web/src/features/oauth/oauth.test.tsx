@@ -5,7 +5,7 @@ import { SessionContext, type SessionContextValue } from '../session/session-con
 import { AuthorizePage } from './AuthorizePage'
 import { AliceSettings } from './AliceSettings'
 import { authorizationInput, checkedRedirect } from './api'
-const state: SessionContextValue = { state: { status: 'authenticated', user: { id: 'owner', username: 'sergey', email: 's@example.com', timeZone: 'UTC', createdAt: '' }, csrfToken: 'csrf' }, login: vi.fn(), logout: vi.fn(), register: vi.fn(), retry: vi.fn(), saveAvatar: vi.fn(), saveSettings: vi.fn() }
+const state: SessionContextValue = { state: { status: 'authenticated', user: { id: 'owner', username: 'sergey', email: 's@example.com', timeZone: 'UTC', createdAt: '' }, csrfToken: 'csrf' }, login: vi.fn(), logout: vi.fn(), register: vi.fn(), confirmEmail: vi.fn(), confirmDeletion: vi.fn(), retry: vi.fn(), saveAvatar: vi.fn(), saveSettings: vi.fn() }
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 function page(value = state) { return render(<MemoryRouter initialEntries={['/oauth/authorize?client_id=client&redirect_uri=https%3A%2F%2Fsocial.yandex.net%2Fbroker%2Fredirect&response_type=code&scope=planly%3Avoice%3Acreate&state=opaque']}><SessionContext.Provider value={value}><AuthorizePage /></SessionContext.Provider></MemoryRouter>) }
 describe('Alice consent', () => {

@@ -9,6 +9,9 @@ interface VerificationFormProps {
   email: string
   onVerify: (proof: RegistrationProof) => Promise<void>
   onEdit: () => void
+  purpose?: 'registration' | 'reset' | 'profile' | 'deletion'
+  onResend?: (token: string) => Promise<RegistrationChallenge>
+  onAuthenticationRequired?: () => void
 }
 
 function withDeadlines(challenge: RegistrationChallenge) {
@@ -20,7 +23,8 @@ function withDeadlines(challenge: RegistrationChallenge) {
   }
 }
 
-export function VerificationForm({ initial, email, onVerify, onEdit }: VerificationFormProps) {
+export function VerificationForm({ initial, email, onVerify, onEdit, purpose = 'registration', onResend = resendRegistration, onAuthenticationRequired }: VerificationFormProps) {
+  const deleting = purpose === 'deletion'
   const [challenge, setChallenge] = useState(() => withDeadlines(initial))
   const [now, setNow] = useState(Date.now)
   const [code, setCode] = useState('')
@@ -54,17 +58,23 @@ export function VerificationForm({ initial, email, onVerify, onEdit }: Verificat
       if (action === 'verify') {
         await onVerify({ token: challenge.token, code })
       } else {
-        setChallenge(withDeadlines(await resendRegistration(challenge.token)))
+        setChallenge(withDeadlines(await onResend(challenge.token)))
         setNow(Date.now())
         setExpired(false)
         setCode('')
       }
     } catch (e) {
+      if (e instanceof ApiError && e.status === 401 && onAuthenticationRequired) {
+        onAuthenticationRequired()
+        return
+      }
       const problem = e instanceof ApiError ? e.problem?.code : undefined
       switch (problem) {
         case 'verification_code_invalid':
           setCode('')
-          setError('Неверный код. Проверьте цифры в последнем письме.')
+          setError(purpose === 'reset'
+            ? 'Код неверный или больше не действует. Проверьте последнее письмо или запросите новый код.'
+            : 'Неверный код. Проверьте цифры в последнем письме.')
           break
         case 'verification_code_expired':
           setExpired(true)
@@ -99,9 +109,12 @@ export function VerificationForm({ initial, email, onVerify, onEdit }: Verificat
 
   return (
     <form className="mt-6 space-y-5" onSubmit={verify} aria-busy={busy !== null}>
-      <h1 className="text-3xl font-semibold text-[var(--color-ink)]">Подтвердите почту</h1>
+      {deleting ? <h3 className="text-lg font-semibold">Подтвердите удаление</h3> : purpose === 'profile'
+        ? <h2 className="text-lg font-semibold">Подтвердите почту</h2>
+        : <h1 className="text-3xl font-semibold text-[var(--color-ink)]">{purpose === 'reset' ? 'Проверьте почту' : 'Подтвердите почту'}</h1>}
       <p className="text-[var(--color-muted)]" role="status">
-        {challenge.token === initial.token ? 'Отправили код на ' : 'Отправили новый код на '}
+        {purpose === 'reset' ? 'Если почта подтверждена в Planly, код придёт на '
+          : challenge.token === initial.token ? 'Отправили код на ' : 'Отправили новый код на '}
         <strong className="break-all text-[var(--color-ink)]">{email}</strong>
       </p>
       <div>
@@ -135,16 +148,20 @@ export function VerificationForm({ initial, email, onVerify, onEdit }: Verificat
       )}
       <div className="space-y-2">
         {!restart && <>
-          <button type="submit" className="planly-button-primary w-full" disabled={busy !== null || needsCode || code.length !== 6}>
-            {busy === 'verify' ? 'Проверяем…' : 'Подтвердить'}
+          <button type="submit" className={deleting ? 'planly-button-danger w-full' : 'planly-button-primary w-full'} disabled={busy !== null || needsCode || code.length !== 6}>
+            {busy === 'verify' ? 'Проверяем…' : deleting ? 'Подтвердить удаление' : 'Подтвердить'}
           </button>
-          <button className="planly-button-secondary w-full" type="button" disabled={busy !== null || seconds > 0} onClick={() => void submit('resend')}>
+          {deleting ? (
+            <button type="button" className="planly-button-secondary w-full" disabled={busy !== null} onClick={onEdit}>
+              Назад к вводу пароля
+            </button>
+          ) : <button className="planly-button-secondary w-full" type="button" disabled={busy !== null || seconds > 0} onClick={() => void submit('resend')}>
             {busy === 'resend' ? 'Отправляем код…' : seconds ? `Повторить через ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}` : 'Отправить код повторно'}
-          </button>
+          </button>}
         </>}
-        <button type="button" className="min-h-11 w-full rounded-md font-semibold text-[var(--color-accent-strong)]" onClick={onEdit} disabled={busy !== null}>
-          {restart ? 'Начать заново' : 'Изменить почту'}
-        </button>
+        {!deleting && <button type="button" className="min-h-11 w-full rounded-md font-semibold text-[var(--color-accent-strong)]" onClick={onEdit} disabled={busy !== null}>
+          {purpose === 'profile' ? 'Отмена' : restart ? 'Начать заново' : 'Изменить почту'}
+        </button>}
       </div>
     </form>
   )

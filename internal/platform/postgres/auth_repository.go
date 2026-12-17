@@ -29,11 +29,11 @@ func insertUserAndSession(ctx context.Context, tx pgx.Tx, params auth.CreateUser
 	err := tx.QueryRow(ctx, `
 		INSERT INTO users (username, email, password_hash, time_zone, email_verified_at)
 		VALUES ($1, $2, $3, $4, $5)
-		RETURNING id, username, email, password_hash, time_zone, display_name, week_starts_on, time_format, avatar_key, created_at, updated_at
+		RETURNING id, username, email, email_verified_at IS NOT NULL, password_hash, time_zone, display_name, week_starts_on, time_format, avatar_key, created_at, updated_at
 	`, params.Username, params.Email, params.PasswordHash, params.TimeZone, verifiedAt).Scan(
 		&user.ID,
 		&user.Username,
-		&user.Email,
+		&user.Email, &user.EmailVerified,
 		&user.PasswordHash,
 		&user.TimeZone,
 		&user.DisplayName, &user.WeekStartsOn, &user.TimeFormat, &user.AvatarKey,
@@ -64,13 +64,13 @@ func insertUserAndSession(ctx context.Context, tx pgx.Tx, params auth.CreateUser
 func (repository *AuthRepository) FindUserByUsername(ctx context.Context, username string) (auth.User, error) {
 	var user auth.User
 	err := repository.pool.QueryRow(ctx, `
-		SELECT id, username, email, password_hash, time_zone, display_name, week_starts_on, time_format, avatar_key, created_at, updated_at
+		SELECT id, username, email, email_verified_at IS NOT NULL, delete_at, password_hash, time_zone, display_name, week_starts_on, time_format, avatar_key, created_at, updated_at
 		FROM users
 		WHERE username = $1
 	`, username).Scan(
 		&user.ID,
 		&user.Username,
-		&user.Email,
+		&user.Email, &user.EmailVerified, &user.DeleteAt,
 		&user.PasswordHash,
 		&user.TimeZone,
 		&user.DisplayName, &user.WeekStartsOn, &user.TimeFormat, &user.AvatarKey,
@@ -88,11 +88,15 @@ func (repository *AuthRepository) FindUserByUsername(ctx context.Context, userna
 }
 
 // CreateSession persists a session for an existing user.
-func (repository *AuthRepository) CreateSession(ctx context.Context, session auth.Session) error {
-	_, err := repository.pool.Exec(ctx, `
+func (repository *AuthRepository) CreateSession(ctx context.Context, session auth.Session, expectedHash string) error {
+	// Lock against password reset, including logins that already checked the old hash.
+	result, err := repository.pool.Exec(ctx, `
 		INSERT INTO sessions (token_hash, user_id, csrf_token_hash, created_at, expires_at)
-		VALUES ($1, $2, $3, $4, $5)
-	`, session.TokenHash, session.UserID, session.CSRFTokenHash, session.CreatedAt, session.ExpiresAt)
+		SELECT $1, id, $3, $4, $5 FROM users WHERE id=$2 AND password_hash=$6 AND delete_at IS NULL FOR UPDATE
+	`, session.TokenHash, session.UserID, session.CSRFTokenHash, session.CreatedAt, session.ExpiresAt, expectedHash)
+	if err == nil && result.RowsAffected() == 0 {
+		return auth.ErrInvalidCredentials
+	}
 	if err != nil {
 		return fmt.Errorf("insert session: %w", err)
 	}
@@ -129,10 +133,10 @@ func (repository *AuthRepository) FindSessionUser(ctx context.Context, tokenHash
 	err := repository.pool.QueryRow(ctx, `
 		SELECT
 			s.token_hash, s.user_id, s.csrf_token_hash, s.created_at, s.expires_at,
-			u.id, u.username, u.email, u.time_zone, u.display_name, u.week_starts_on, u.time_format, u.avatar_key, u.created_at, u.updated_at
+			u.id, u.username, u.email, u.email_verified_at IS NOT NULL, u.time_zone, u.display_name, u.week_starts_on, u.time_format, u.avatar_key, u.created_at, u.updated_at
 		FROM sessions AS s
 		JOIN users AS u ON u.id = s.user_id
-		WHERE s.token_hash = $1
+		WHERE s.token_hash = $1 AND u.delete_at IS NULL
 	`, tokenHash).Scan(
 		&sessionUser.Session.TokenHash,
 		&sessionUser.Session.UserID,
@@ -141,7 +145,7 @@ func (repository *AuthRepository) FindSessionUser(ctx context.Context, tokenHash
 		&sessionUser.Session.ExpiresAt,
 		&sessionUser.User.ID,
 		&sessionUser.User.Username,
-		&sessionUser.User.Email,
+		&sessionUser.User.Email, &sessionUser.User.EmailVerified,
 		&sessionUser.User.TimeZone,
 		&sessionUser.User.DisplayName, &sessionUser.User.WeekStartsOn, &sessionUser.User.TimeFormat, &sessionUser.User.AvatarKey,
 		&sessionUser.User.CreatedAt,
@@ -184,9 +188,9 @@ func (repository *AuthRepository) UpdateUserProfile(ctx context.Context, userID 
 	err := repository.pool.QueryRow(ctx, `UPDATE users SET
         display_name=COALESCE($2::text,display_name), time_zone=COALESCE($3::text,time_zone),
         week_starts_on=COALESCE($4::text,week_starts_on), time_format=COALESCE($5::text,time_format), updated_at=now()
-        WHERE id=$1 RETURNING id,username,email,time_zone,display_name,week_starts_on,time_format,avatar_key,created_at,updated_at`,
+        WHERE id=$1 RETURNING id,username,email,email_verified_at IS NOT NULL,time_zone,display_name,week_starts_on,time_format,avatar_key,created_at,updated_at`,
 		userID, params.DisplayName, params.TimeZone, params.WeekStartsOn, params.TimeFormat).Scan(
-		&user.ID, &user.Username, &user.Email, &user.TimeZone, &user.DisplayName, &user.WeekStartsOn, &user.TimeFormat, &user.AvatarKey, &user.CreatedAt, &user.UpdatedAt)
+		&user.ID, &user.Username, &user.Email, &user.EmailVerified, &user.TimeZone, &user.DisplayName, &user.WeekStartsOn, &user.TimeFormat, &user.AvatarKey, &user.CreatedAt, &user.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return auth.User{}, auth.ErrNotFound
 	}

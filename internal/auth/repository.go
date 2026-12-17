@@ -13,8 +13,9 @@ type CreateUserParams struct {
 // Repository persists users and sessions without exposing PostgreSQL to the service.
 type Repository interface {
 	RegistrationStore
+	AccountCodeStore
 	FindUserByUsername(context.Context, string) (User, error)
-	CreateSession(context.Context, Session) error
+	CreateSession(context.Context, Session, string) error
 	FindSession(context.Context, []byte) (Session, error)
 	FindSessionUser(context.Context, []byte) (SessionUser, error)
 	UpdateSessionCSRF(context.Context, []byte, []byte) error

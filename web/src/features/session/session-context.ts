@@ -7,6 +7,8 @@ export interface SessionContextValue {
   retry: () => void
   login: (credentials: LoginCredentials) => Promise<void>
   register: (input: RegistrationProof) => Promise<void>
+  confirmEmail: (proof: RegistrationProof) => Promise<void>
+  confirmDeletion: (proof: RegistrationProof) => Promise<void>
   logout: () => Promise<void>
   saveAvatar: (change: import('../settings/avatar').AvatarChange) => Promise<AuthEnvelope>
   saveSettings: (changes: import('../settings/profile').ProfileUpdate) => Promise<AuthEnvelope>

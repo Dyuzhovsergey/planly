@@ -13,6 +13,15 @@ import (
 
 // ReserveSend checks the sliding windows atomically across API replicas. No lock is held during SMTP.
 func (r *AuthRepository) ReserveSend(ctx context.Context, username, email string, ip []byte, now time.Time, cooldown time.Duration) error {
+	return r.reserveMail(ctx, username, email, ip, now, cooldown, true)
+}
+
+// ReserveAccountSend shares the mailbox and IP budget, with separate cooldowns per purpose.
+func (r *AuthRepository) ReserveAccountSend(ctx context.Context, purpose auth.CodePurpose, email string, ip []byte, now time.Time, cooldown time.Duration) error {
+	return r.reserveMail(ctx, "", string(purpose)+":"+email, ip, now, cooldown, false)
+}
+
+func (r *AuthRepository) reserveMail(ctx context.Context, username, email string, ip []byte, now time.Time, cooldown time.Duration, signup bool) error {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -36,16 +45,18 @@ func (r *AuthRepository) ReserveSend(ctx context.Context, username, email string
 	if limited {
 		return auth.ErrSendLimited
 	}
-	var takenName, takenEmail bool
-	err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE username=$1), EXISTS(SELECT 1 FROM users WHERE email=$2)`, username, email).Scan(&takenName, &takenEmail)
-	if err != nil {
-		return err
-	}
-	if takenName {
-		return auth.ErrUsernameTaken
-	}
-	if takenEmail {
-		return auth.ErrEmailTaken
+	if signup {
+		var takenName, takenEmail bool
+		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE username=$1), EXISTS(SELECT 1 FROM users WHERE email=$2)`, username, email).Scan(&takenName, &takenEmail)
+		if err != nil {
+			return err
+		}
+		if takenName {
+			return auth.ErrUsernameTaken
+		}
+		if takenEmail {
+			return auth.ErrEmailTaken
+		}
 	}
 	if _, err = tx.Exec(ctx, `INSERT INTO registration_sends(email_hash,ip_hash,sent_at) VALUES($1,$2,$3)`, digest[:], ip, now); err != nil {
 		return err
@@ -118,7 +129,8 @@ func (r *AuthRepository) CompleteRegistration(ctx context.Context, tokenHash, ma
 
 // PurgeRegistrations removes abandoned forms even when there are no new signups.
 func (r *AuthRepository) PurgeRegistrations(ctx context.Context) error {
-	_, err := r.pool.Exec(ctx, `WITH expired AS (DELETE FROM pending_registrations WHERE discard_at<=now())
+	_, err := r.pool.Exec(ctx, `WITH expired AS (DELETE FROM pending_registrations WHERE discard_at<=now()),
+ expired_codes AS (DELETE FROM account_codes WHERE expires_at<=now())
  DELETE FROM registration_sends WHERE sent_at<=now()-interval '24 hours'`)
 	return err
 }

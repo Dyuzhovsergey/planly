@@ -16,7 +16,7 @@ type registrationInbox struct {
 	fail bool
 }
 
-func (i *registrationInbox) SendCode(_ context.Context, _ string, code string) error {
+func (i *registrationInbox) SendCode(_ context.Context, _ string, code string, _ auth.CodePurpose) error {
 	if i.fail {
 		return errors.New("SMTP failure")
 	}

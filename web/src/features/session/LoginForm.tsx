@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import { ApiError } from '../../shared/api/client'
 import type { LoginCredentials } from './types'
@@ -13,6 +13,7 @@ interface FieldErrors {
 }
 
 export function LoginForm({ onLogin }: LoginFormProps) {
+  const [deadline, setDeadline] = useState<string | null>(null)
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
@@ -34,8 +35,7 @@ export function LoginForm({ onLogin }: LoginFormProps) {
     }
   }, [fieldToFocus, isSubmitting])
 
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
+  async function submit(restoreBefore?: string) {
     if (isSubmitting) {
       return
     }
@@ -46,9 +46,14 @@ export function LoginForm({ onLogin }: LoginFormProps) {
     setFieldToFocus(null)
 
     try {
-      await onLogin({ username, password })
+      await onLogin({ username, password, restoreBefore })
     } catch (error: unknown) {
-      if (error instanceof ApiError && error.problem?.code === 'invalid_credentials') {
+      if (error instanceof ApiError && error.problem?.code === 'account_pending_deletion') {
+        const date = error.problem.errors?.deleteAt?.[0]
+        if (date && Number.isFinite(Date.parse(date))) setDeadline(date)
+        else setFormError('Не удалось получить срок восстановления. Попробуйте позже.')
+      } else if (error instanceof ApiError && error.problem?.code === 'invalid_credentials') {
+        setDeadline(null)
         setFormError('Неверный логин или пароль. Проверьте данные и попробуйте снова.')
       } else if (
         error instanceof ApiError &&
@@ -73,8 +78,30 @@ export function LoginForm({ onLogin }: LoginFormProps) {
     }
   }
 
+  if (deadline) {
+    return (
+      <section className="mt-6 space-y-4" aria-busy={isSubmitting}>
+        <p role="status">
+          Аккаунт ожидает удаления. Восстановить его можно до{' '}
+          <strong>{new Date(deadline).toLocaleString('ru-RU')}</strong> по местному времени.
+        </p>
+        {formError && <p className="planly-error" role="alert">{formError}</p>}
+        <button type="button" className="planly-button-primary w-full" disabled={isSubmitting}
+          onClick={() => void submit(deadline)}>Восстановить аккаунт</button>
+        <button type="button" className="planly-button-secondary w-full" disabled={isSubmitting}
+          onClick={() => {
+            setDeadline(null)
+            setPassword('')
+            setShowPassword(false)
+            setFormError(null)
+            setFieldToFocus('password')
+          }}>Отмена</button>
+      </section>
+    )
+  }
+
   return (
-    <form className="mt-6 space-y-5" noValidate onSubmit={handleSubmit} aria-busy={isSubmitting}>
+    <form className="mt-6 space-y-5" noValidate onSubmit={event => { event.preventDefault(); void submit() }} aria-busy={isSubmitting}>
       <div>
         <label className="block text-sm font-medium text-[var(--color-ink)]" htmlFor="username">
           Логин

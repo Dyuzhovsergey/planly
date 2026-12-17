@@ -15,6 +15,7 @@ import (
 const testOrigin = "http://localhost:8080"
 
 type fakeAuthService struct {
+	AccountCodeService
 	profile            auth.ProfileUpdate
 	result             auth.AuthResult
 	identity           auth.SessionIdentity

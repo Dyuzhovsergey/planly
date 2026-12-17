@@ -31,9 +31,9 @@ const (
 
 var sixDigits = regexp.MustCompile(`^[0-9]{6}$`)
 
-// CodeSender delivers a single registration code to a validated address.
+// CodeSender delivers a purpose-specific code to a validated address.
 type CodeSender interface {
-	SendCode(context.Context, string, string) error
+	SendCode(context.Context, string, string, CodePurpose) error
 }
 
 // Challenge is returned only to the client that requested a code.
@@ -94,16 +94,11 @@ func (s *Service) sendChallenge(ctx context.Context, p CreateUserParams, passwor
 		}
 		p.PasswordHash = hash
 	}
-	token, digest, err := newToken(s.random)
+	token, digest, code, err := s.newCode()
 	if err != nil {
 		return Challenge{}, err
 	}
-	n, err := rand.Int(s.random, big.NewInt(1000000))
-	if err != nil {
-		return Challenge{}, err
-	}
-	code := fmt.Sprintf("%06d", n.Int64())
-	if err := s.mail.SendCode(ctx, p.Email, code); err != nil {
+	if err := s.mail.SendCode(ctx, p.Email, code, RegistrationCode); err != nil {
 		return Challenge{}, ErrMailUnavailable
 	}
 	now := s.now()
@@ -112,6 +107,18 @@ func (s *Service) sendChallenge(ctx context.Context, p CreateUserParams, passwor
 		return Challenge{}, err
 	}
 	return Challenge{Token: token, ResendAfter: int(resendInterval.Seconds()), ExpiresIn: int(codeLifetime.Seconds())}, nil
+}
+
+func (s *Service) newCode() (string, []byte, string, error) {
+	token, digest, err := newToken(s.random)
+	if err != nil {
+		return "", nil, "", err
+	}
+	n, err := rand.Int(s.random, big.NewInt(1000000))
+	if err != nil {
+		return "", nil, "", err
+	}
+	return token, digest, fmt.Sprintf("%06d", n.Int64()), nil
 }
 
 // The 256-bit key lives only on the client. A database dump alone cannot test six-digit guesses.

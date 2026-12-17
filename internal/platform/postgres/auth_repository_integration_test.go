@@ -150,7 +150,7 @@ func TestAuthRepositoryIntegration(t *testing.T) {
 		CreatedAt:     createdAt,
 		ExpiresAt:     createdAt.Add(30 * 24 * time.Hour),
 	}
-	if err := repository.CreateSession(ctx, secondSession); err != nil {
+	if err := repository.CreateSession(ctx, secondSession, "argon2id-test-hash"); err != nil {
 		t.Fatalf("CreateSession() error = %v", err)
 	}
 	if err := repository.DeleteSession(ctx, secondSession.TokenHash); err != nil {

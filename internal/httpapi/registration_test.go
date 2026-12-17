@@ -14,7 +14,10 @@ import (
 
 type testInbox chan string
 
-func (i testInbox) SendCode(_ context.Context, _ string, code string) error { i <- code; return nil }
+func (i testInbox) SendCode(_ context.Context, _ string, code string, _ auth.CodePurpose) error {
+	i <- code
+	return nil
+}
 func (i testInbox) verifyBody(t *testing.T, body []byte) string {
 	t.Helper()
 	var c auth.Challenge

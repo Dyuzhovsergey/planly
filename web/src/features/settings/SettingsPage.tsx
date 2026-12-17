@@ -1,3 +1,5 @@
+import { AccountDeletion } from './AccountDeletion'
+import { EmailVerification } from '../session/Recovery'
 import { AliceSettings } from '../oauth/AliceSettings'
 import { SelectField } from '../../shared/ui/SelectField'
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
@@ -59,6 +61,9 @@ export function SettingsPage({ csrfToken, user, onSave, onAuthenticationRequired
     <p className="mt-2 text-sm leading-6 text-[var(--color-muted)]">Профиль и календарь на ваших устройствах.</p>
     {csrfToken && <AliceSettings csrf={csrfToken} />}
     <AvatarSettings user={user} onSave={onSaveAvatar} onAuthenticationRequired={onAuthenticationRequired} />
+    {csrfToken && user.emailVerified === false && (
+      <EmailVerification csrfToken={csrfToken} email={user.email} onAuthenticationRequired={onAuthenticationRequired} />
+    )}
     <AndroidPushSettings owner={user.id} csrf={csrfToken} />
     <form ref={formRef} className="mt-6 space-y-4" onSubmit={(e) => void submit(e)} noValidate aria-busy={busy}>
       <fieldset className="planly-card min-w-0 space-y-5 p-5 sm:p-6" disabled={busy}>
@@ -72,7 +77,8 @@ export function SettingsPage({ csrfToken, user, onSave, onAuthenticationRequired
         </div>
         <dl className="grid min-w-0 gap-4 sm:grid-cols-2">
           <div><dt className="text-xs text-[var(--color-muted)]">Логин</dt><dd className="mt-1 break-all font-medium">{user.username}</dd></div>
-          <div><dt className="text-xs text-[var(--color-muted)]">Email</dt><dd className="mt-1 break-all font-medium">{user.email}</dd></div>
+          <div><dt className="text-xs text-[var(--color-muted)]">Email</dt><dd className="mt-1 break-all font-medium">{user.email}</dd>
+            {user.emailVerified && <dd className="mt-1 text-xs text-[var(--color-muted)]" role="status">Почта подтверждена</dd>}</div>
         </dl>
         <p className="text-xs text-[var(--color-muted)]">Логин и email доступны только для просмотра.</p>
       </fieldset>
@@ -96,5 +102,6 @@ export function SettingsPage({ csrfToken, user, onSave, onAuthenticationRequired
         <button className="planly-button-secondary min-h-11" type="button" disabled={busy || !changed} onClick={() => { setDraft(original); setErrors({}); setError(null); setNotice(null) }}>Сбросить изменения</button>
       </div>
     </form>
+    {csrfToken && user.emailVerified !== undefined && <AccountDeletion />}
   </section>
 }

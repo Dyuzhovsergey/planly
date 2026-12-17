@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"io"
+	"mime"
 	"net"
 	"net/http/httptest"
 	"net/mail"
@@ -15,6 +16,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Dyuzhovsergey/planly/internal/auth"
 )
 
 func TestSender(t *testing.T) {
@@ -27,7 +30,7 @@ func TestSender(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = sender.SendCode(context.Background(), "a@example.com\r\nBcc: b@example.com", "012345"); err == nil {
+	if err = sender.SendCode(context.Background(), "a@example.com\r\nBcc: b@example.com", "012345", auth.RegistrationCode); err == nil {
 		t.Fatal("header injection accepted")
 	}
 	// Reuse the standard library's local test certificate, with certificate validation enabled.
@@ -43,17 +46,24 @@ func TestSender(t *testing.T) {
 	sender.endpoint = l.Addr().String()
 	sender.host = "127.0.0.1"
 	sender.roots.RootCAs = roots
-	done := make(chan error, 1)
-	go func() { done <- acceptMail(l) }()
-	if err = sender.SendCode(context.Background(), "person@example.com", "012345"); err != nil {
-		t.Fatal(err)
-	}
-	if err = <-done; err != nil {
-		t.Fatal(err)
+	for purpose, subject := range map[auth.CodePurpose]string{
+		auth.DeletionCode:     "подтверждение удаления аккаунта",
+		auth.RegistrationCode: "подтверждение регистрации",
+		auth.ResetCode:        "сброс пароля",
+		auth.EmailCode:        "подтверждение почты",
+	} {
+		done := make(chan error, 1)
+		go func() { done <- acceptMail(l, subject) }()
+		if err = sender.SendCode(context.Background(), "person@example.com", "012345", purpose); err != nil {
+			t.Fatal(err)
+		}
+		if err = <-done; err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
-func acceptMail(l net.Listener) error {
+func acceptMail(l net.Listener, expected string) error {
 	c, err := l.Accept()
 	if err != nil {
 		return err
@@ -79,8 +89,12 @@ func acceptMail(l net.Listener) error {
 	if err != nil {
 		return err
 	}
+	subject, err := new(mime.WordDecoder).DecodeHeader(msg.Header.Get("Subject"))
+	if err != nil || subject != "Planly — "+expected {
+		return fmt.Errorf("incorrect mail subject for %s", expected)
+	}
 	body, err := io.ReadAll(base64.NewDecoder(base64.StdEncoding, msg.Body))
-	if err != nil || !strings.Contains(string(body), "012345") || !strings.Contains(string(body), "10 минут") || strings.Contains(string(body), "test-only") {
+	if err != nil || !strings.Contains(string(body), expected) || !strings.Contains(string(body), "012345") || !strings.Contains(string(body), "10 минут") || strings.Contains(string(body), "test-only") {
 		return fmt.Errorf("invalid email body: %v", err)
 	}
 	fmt.Fprint(c, "250 accepted\r\n")

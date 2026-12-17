@@ -23,17 +23,19 @@ var (
 
 // User is the authentication-facing representation of a Planly user.
 type User struct {
-	AvatarKey    string
-	ID           string
-	Username     string
-	Email        string
-	PasswordHash string
-	TimeZone     string
-	DisplayName  string
-	WeekStartsOn string
-	TimeFormat   string
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
+	DeleteAt      *time.Time
+	AvatarKey     string
+	ID            string
+	Username      string
+	Email         string
+	EmailVerified bool
+	PasswordHash  string
+	TimeZone      string
+	DisplayName   string
+	WeekStartsOn  string
+	TimeFormat    string
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
 }
 
 // Session contains only hashed credentials suitable for persistence.
@@ -76,8 +78,9 @@ type RegisterInput struct {
 
 // LoginInput contains credentials supplied by a client.
 type LoginInput struct {
-	Username string
-	Password string
+	RestoreBefore *time.Time
+	Username      string
+	Password      string
 }
 
 // UpdateTimeZoneInput contains the editable current-user setting.

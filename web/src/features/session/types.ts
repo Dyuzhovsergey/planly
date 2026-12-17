@@ -4,6 +4,7 @@ export interface User {
   id: string
   username: string
   email: string
+  emailVerified?: boolean
   timeZone: string
   avatarUrl?: string
   displayName?: string
@@ -18,6 +19,7 @@ export interface AuthEnvelope {
 }
 
 export interface LoginCredentials {
+  restoreBefore?: string
   username: string
   password: string
 }
@@ -32,7 +34,7 @@ export interface RegistrationInput {
 export type SessionState =
   | { status: 'loading' }
   | { status: 'authenticated'; user: User; csrfToken: string }
-  | { status: 'anonymous' }
+  | { status: 'anonymous'; deleteAt?: string }
   | { status: 'error' }
 
 export interface RegistrationChallenge {

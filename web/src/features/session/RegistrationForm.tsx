@@ -16,6 +16,14 @@ interface FieldErrors {
   password?: string
 }
 
+function passwordLengthError(value: string) {
+  // Match Go's rune count, including characters represented by a UTF-16 pair.
+  const length = [...value].length
+  if (length === 0) return 'Введите пароль.'
+  if (length < 8) return 'Пароль слишком короткий. Введите не менее 8 символов.'
+  if (length > 128) return 'Пароль слишком длинный. Введите не более 128 символов.'
+}
+
 export function RegistrationForm({ onRegister }: RegistrationFormProps) {
   const [challenge, setChallenge] = useState<RegistrationChallenge | null>(null)
   const [username, setUsername] = useState('')
@@ -49,10 +57,17 @@ export function RegistrationForm({ onRegister }: RegistrationFormProps) {
       return
     }
 
-    setIsSubmitting(true)
-    setFieldErrors({})
     setFormError(null)
     setFieldToFocus(null)
+    const passwordError = passwordLengthError(password)
+    if (passwordError) {
+      setFieldErrors(current => ({ ...current, password: passwordError }))
+      passwordInput.current?.focus()
+      return
+    }
+
+    setIsSubmitting(true)
+    setFieldErrors({})
 
     try {
       const pending = await startRegistration({
@@ -85,7 +100,7 @@ export function RegistrationForm({ onRegister }: RegistrationFormProps) {
         const nextErrors = {
           username: errors.username?.[0],
           email: errors.email?.[0],
-          password: errors.password?.[0],
+          password: errors.password?.length ? 'Пароль должен содержать от 8 до 128 символов.' : undefined,
         }
         setFieldErrors(nextErrors)
         if (nextErrors.username) {
@@ -240,23 +255,24 @@ export function RegistrationForm({ onRegister }: RegistrationFormProps) {
           disabled={isSubmitting}
           value={password}
           aria-invalid={Boolean(fieldErrors.password)}
-          aria-describedby={
-            fieldErrors.password
-              ? 'registration-password-help registration-password-error'
-              : 'registration-password-help'
-          }
-          onChange={(event) => setPassword(event.target.value)}
+          aria-describedby={fieldErrors.password ? 'registration-password-error' : 'registration-password-help'}
+          onChange={(event) => {
+            const value = event.target.value
+            setPassword(value)
+            setFieldErrors(current => ({ ...current, password: passwordLengthError(value) }))
+          }}
         />
-        <p className="mt-2 text-sm text-[var(--color-muted)]" id="registration-password-help">
-          От 8 до 128 символов.
-        </p>
-        {fieldErrors.password && (
+        {fieldErrors.password ? (
           <p
             className="mt-2 text-sm text-[var(--color-danger)]"
             id="registration-password-error"
             role="alert"
           >
             {fieldErrors.password}
+          </p>
+        ) : (
+          <p className="mt-2 text-sm text-[var(--color-muted)]" id="registration-password-help">
+            От 8 до 128 символов.
           </p>
         )}
       </div>

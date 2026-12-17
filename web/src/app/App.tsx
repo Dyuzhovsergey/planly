@@ -4,6 +4,8 @@ import { CalendarPreferencesContext } from '../shared/calendar/preferences'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { Link, Navigate, NavLink, Outlet, Route, Routes, useLocation, useMatch, useNavigate } from 'react-router'
 
+import { PasswordRecovery } from '../features/session/Recovery'
+import { SuccessNotice } from '../shared/ui/SuccessNotice'
 import { LoginForm } from '../features/session/LoginForm'
 import { RegistrationForm } from '../features/session/RegistrationForm'
 import { useSession } from '../features/session/session-context'
@@ -39,7 +41,7 @@ const NoteListPage = lazy(() => import('../features/notes/NoteListPage').then(mo
 
 const AuthorizePage = lazy(() => import('../features/oauth/AuthorizePage').then(module => ({default:module.AuthorizePage})))
 
-type AuthMode = 'login' | 'registration'
+type AuthMode = 'login' | 'registration' | 'reset'
 
 export function App() {
   useEffect(() => {
@@ -53,6 +55,7 @@ export function App() {
         <Route path="/oauth/authorize" element={<Suspense fallback={<p role="status">Загрузка…</p>}><AuthorizePage /></Suspense>} />
         <Route path="/" element={<SessionEntryRoute />} />
         <Route path="/login" element={<AnonymousRoute mode="login" />} />
+        <Route path="/reset-password" element={<AnonymousRoute mode="reset" />} />
         <Route path="/register" element={<AnonymousRoute mode="registration" />} />
         <Route element={<ProtectedAppRoute />}>
           <Route path="/app" element={<CalendarScreen />} />
@@ -98,7 +101,7 @@ function ProtectedAppRoute() {
     return <SessionStatus />
   }
   if (state.status === 'anonymous') {
-    return <Navigate replace to="/login" />
+    return <Navigate replace to="/login" state={state.deleteAt ? { deleteAt: state.deleteAt } : null} />
   }
 
   return <AuthenticatedAppShell />
@@ -127,6 +130,7 @@ function SessionStatus() {
 
 function AuthScreen({ mode }: { mode: AuthMode }) {
   const { login, register } = useSession()
+  const location = useLocation()
   const navigate = useNavigate()
 
   async function handleLogin(credentials: LoginCredentials) {
@@ -156,21 +160,38 @@ function AuthScreen({ mode }: { mode: AuthMode }) {
         </aside>
         <section className="planly-card mx-auto w-full max-w-xl p-6 sm:p-8">
           <PlanlyLogo compact />
-          {!isRegistration && <h1 className="mt-6 text-3xl font-semibold text-[var(--color-ink)]">Войдите в Planly</h1>}
-          {isRegistration ? (
-            <RegistrationForm onRegister={handleRegistration} />
-          ) : (
-            <LoginForm onLogin={handleLogin} />
+          {mode === 'reset' ? <PasswordRecovery /> : (
+            <>
+              {!isRegistration && <h1 className="mt-6 text-3xl font-semibold text-[var(--color-ink)]">Войдите в Planly</h1>}
+              {isRegistration ? (
+                <RegistrationForm onRegister={handleRegistration} />
+              ) : (
+                <>
+                  {location.state?.deleteAt && (
+                    <SuccessNotice className="mt-4" onDismiss={() => void navigate('/login', { replace: true, state: null })}>
+                      {`Вы вышли на всех устройствах. Восстановить аккаунт можно до ${new Date(location.state.deleteAt).toLocaleString('ru-RU')}.`}
+                    </SuccessNotice>
+                  )}
+                  {location.state?.passwordReset && (
+                    <SuccessNotice className="mt-4" onDismiss={() => void navigate('/login', { replace: true, state: null })}>
+                      Пароль изменён. Войдите с новым паролем.
+                    </SuccessNotice>
+                  )}
+                  <LoginForm onLogin={handleLogin} />
+                  <Link to="/reset-password" className="mt-2 inline-flex min-h-12 w-full items-center justify-center rounded-md text-sm font-semibold text-[var(--color-accent-strong)]">Забыли пароль?</Link>
+                </>
+              )}
+              <p className="mt-6 text-center text-sm text-[var(--color-muted)]">
+                {isRegistration ? 'Уже зарегистрированы?' : 'Нет аккаунта?'}{' '}
+                <Link
+                  className="inline-flex min-h-11 items-center rounded-md px-2 font-semibold text-[var(--color-accent-strong)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus)]"
+                  to={isRegistration ? '/login' : '/register'}
+                >
+                  {isRegistration ? 'Войти' : 'Создать аккаунт'}
+                </Link>
+              </p>
+            </>
           )}
-          <p className="mt-6 text-center text-sm text-[var(--color-muted)]">
-            {isRegistration ? 'Уже зарегистрированы?' : 'Нет аккаунта?'}{' '}
-            <Link
-              className="inline-flex min-h-11 items-center rounded-md px-2 font-semibold text-[var(--color-accent-strong)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus)]"
-              to={isRegistration ? '/login' : '/register'}
-            >
-              {isRegistration ? 'Войти' : 'Создать аккаунт'}
-            </Link>
-          </p>
         </section>
       </div>
     </main>

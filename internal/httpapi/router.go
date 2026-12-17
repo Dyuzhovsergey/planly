@@ -57,6 +57,12 @@ func NewRouter(dependencies Dependencies) http.Handler {
 		for _, step := range []string{"start", "resend", "verify"} {
 			router.Handle("POST /api/v1/auth/register/"+step, auth.requireOrigin(http.HandlerFunc(auth.register)))
 		}
+		for _, step := range []string{"start", "verify", "finish"} {
+			router.Handle("POST /api/v1/auth/password-reset/"+step, auth.requireOrigin(http.HandlerFunc(auth.accountCode)))
+		}
+		for _, path := range []string{"email-verification/start", "email-verification/verify", "deletion/start", "deletion/confirm"} {
+			router.Handle("POST /api/v1/me/"+path, auth.requireOrigin(auth.requireSession(auth.requireCSRF(http.HandlerFunc(auth.accountCode)))))
+		}
 		router.HandleFunc("POST /api/v1/auth/login", auth.login)
 		router.HandleFunc("POST /api/v1/auth/logout", auth.logout)
 		router.Handle("GET /api/v1/me", auth.requireSession(http.HandlerFunc(auth.me)))

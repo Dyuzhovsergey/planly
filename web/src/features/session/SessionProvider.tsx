@@ -7,7 +7,7 @@ import {
 } from 'react'
 
 import { ApiError } from '../../shared/api/client'
-import { getCurrentUser, loginUser, logoutUser, verifyRegistration, updateCurrentUser, updateAvatar } from './api'
+import { confirmAccountDeletion, getCurrentUser, loginUser, logoutUser, verifyRegistration, verifyOwnEmail, updateCurrentUser, updateAvatar } from './api'
 import { SessionContext } from './session-context'
 import type { ProfileUpdate } from '../settings/profile'
 import type { LoginCredentials, RegistrationProof, SessionState } from './types'
@@ -57,6 +57,20 @@ export function SessionProvider({ children }: SessionProviderProps) {
     setState({ status: 'authenticated', user, csrfToken })
   }, [])
 
+  const confirmEmail = useCallback(async (proof: RegistrationProof) => {
+    if (state.status !== 'authenticated') throw new ApiError(401, null)
+    await verifyOwnEmail(proof, state.csrfToken)
+    setState(current => current.status === 'authenticated' && current.csrfToken === state.csrfToken
+      ? { ...current, user: { ...current.user, emailVerified: true } } : current)
+  }, [state])
+
+  const confirmDeletion = useCallback(async (proof: RegistrationProof) => {
+    if (state.status !== 'authenticated') throw new ApiError(401, null)
+    const { deleteAt } = await confirmAccountDeletion(proof, state.csrfToken)
+    setState(current => current.status === 'authenticated' && current.csrfToken === state.csrfToken
+      ? { status: 'anonymous', deleteAt } : current)
+  }, [state])
+
   const logout = useCallback(async () => {
     if (state.status !== 'authenticated') {
       setState({ status: 'anonymous' })
@@ -96,8 +110,8 @@ export function SessionProvider({ children }: SessionProviderProps) {
   }, [state])
 
   const value = useMemo(
-    () => ({ state, retry, login, register, logout, saveSettings, saveAvatar }),
-    [state, retry, login, register, logout, saveSettings, saveAvatar],
+    () => ({ state, retry, login, register, confirmEmail, confirmDeletion, logout, saveSettings, saveAvatar }),
+    [state, retry, login, register, confirmEmail, confirmDeletion, logout, saveSettings, saveAvatar],
   )
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>

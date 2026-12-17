@@ -18,6 +18,7 @@
 | `id` | UUID | Создаётся сервером |
 | `username` | text, unique | Логин: 3–32 символа, нормализуется в нижний регистр |
 | `email` | text, unique | Крайние пробелы удаляются, буквы приводятся к нижнему регистру |
+| `email_verified_at` | timestamptz, nullable | В API возвращается только признак `emailVerified` |
 | `password_hash` | text | Argon2id; никогда не возвращается клиенту |
 | `time_zone` | text | Валидное имя IANA, например `Europe/Moscow`; не пустая строка и не Local |
 | `display_name` | text, default `""` | Отображаемое имя: 0–100 Unicode code points, крайние пробелы удаляются, NUL запрещён; пустое использует логин в UI |
@@ -37,6 +38,7 @@
   "id": "0199c46b-2ef6-7d33-a559-8b5fce35a39c",
   "username": "sergey",
   "email": "user@example.com",
+  "emailVerified": true,
   "timeZone": "Europe/Moscow",
   "avatarUrl": "",
   "displayName": "",
@@ -150,6 +152,13 @@ Name=__Host-planly_session; HttpOnly; Secure; SameSite=Lax; Path=/
 | `POST` | `/api/v1/auth/register/start` | `202` | Принять форму и отправить код |
 | `POST` | `/api/v1/auth/register/resend` | `202` | Повторно отправить код и заменить токен |
 | `POST` | `/api/v1/auth/register/verify` | `201` | Проверить код, создать пользователя и сессию |
+| `POST` | `/api/v1/auth/password-reset/start` | `202` | Запросить код для сброса |
+| `POST` | `/api/v1/auth/password-reset/verify` | `200` | Обменять код на одноразовое разрешение |
+| `POST` | `/api/v1/auth/password-reset/finish` | `204` | Сохранить пароль и закрыть все сеансы пользователя |
+| `POST` | `/api/v1/me/email-verification/start` | `202` | Отправить код на адрес текущего аккаунта |
+| `POST` | `/api/v1/me/email-verification/verify` | `204` | Подтвердить сохранённый адрес |
+| `POST` | `/api/v1/me/deletion/start` | `202` | Проверить текущий пароль и отправить код удаления |
+| `POST` | `/api/v1/me/deletion/confirm` | `200` | Запланировать удаление и закрыть все сеансы |
 | `POST` | `/api/v1/auth/login` | `200` | Создать сессию |
 | `POST` | `/api/v1/auth/logout` | `204` | Удалить текущую сессию |
 | `GET` | `/api/v1/me` | `200` | Получить пользователя и CSRF-токен |
@@ -173,7 +182,26 @@ Name=__Host-planly_session; HttpOnly; Secure; SameSite=Lax; Path=/
 - `429 verification_rate_limited` ограничивает отправку по адресу, IP и общей квоте. `503 verification_mail_unavailable` означает, что отправитель не настроен или письмо отправить не удалось.
 - Прежний одношаговый `POST /api/v1/auth/register` удалён. Отдельный путь начала регистрации исключает случайное создание аккаунта новым клиентом на старом сервере.
 
-Вход:
+#### Восстановление пароля и подтверждение адреса
+
+Все пять POST требуют разрешённый `Origin` и возвращают `Cache-Control: no-store` при обработке формы. Передавайте токены и пароли только в теле JSON. Ни один шаг не открывает сеанс.
+
+1. `/auth/password-reset/start` принимает `{"email":"user@example.com"}`. Для любого корректного адреса в пределах лимитов возвращается `{"token":"…","resendAfter":60,"expiresIn":600}`. Письмо отправляется в фоне только на подтверждённый адрес. Ответ не гарантирует доставку.
+2. `/auth/password-reset/verify` принимает `{"token":"…","code":"012345"}`. Успех возвращает `{"grant":"…"}`. Неверный, исчерпанный, заменённый или истёкший код даёт одинаковую ошибку `422 verification_code_invalid`.
+3. `/auth/password-reset/finish` принимает `{"grant":"…","password":"…"}`. Пароль должен содержать 8–128 символов. Повторное или просроченное разрешение даёт `410 verification_code_expired`. Код и разрешение имеют общий срок действия 10 минут от начала запроса.
+4. Для `/me/email-verification/*` дополнительно нужны сессия и `X-CSRF-Token`. Начало принимает `{}` и возвращает такой же формат с токеном. Подтверждение принимает `{"token":"…","code":"012345"}`. Сервер берёт владельца и адрес из сессии. В ответах профиля, входа и регистрации `user.emailVerified` показывает результат.
+
+Повторный `start` заменяет код для той же операции. Доступно пять попыток ввода. Ограничения отправки дают `429 verification_rate_limited`, отключённая почта — `503 verification_mail_unavailable`.
+
+#### Удаление и восстановление аккаунта
+
+Оба запроса требуют разрешённый Origin, действующий сеанс и `X-CSRF-Token`. Личность и адрес сервер берёт из сеанса и БД. Ответы не кешируются.
+
+1. `/me/deletion/start` принимает `{"password":"…"}` и возвращает `token`, `expiresIn` и `resendAfter`. Неподтверждённая почта даёт `403 email_verification_required`, неправильный пароль даёт `422 incorrect_password`. Запрос кода сам по себе ничего не удаляет.
+2. `/me/deletion/confirm` принимает `{"token":"…","code":"012345"}` в том же сеансе. Код действует 10 минут, доступно пять попыток. Для повторной отправки снова нужен пароль. Успех очищает cookie и возвращает `{"deleteAt":"2027-01-16T12:15:00.123456Z"}`.
+3. До истечения 30 дней `/auth/login` с верными данными возвращает `409 account_pending_deletion` без сессии. Только после явного согласия повторите вход с дополнительным полем `restoreBefore`, передав точное значение `errors.deleteAt[0]` без округления. Успех возвращает обычную сессию. При отмене запроса нет. После истечения срока и при неверных данных вход возвращает `401 invalid_credentials`.
+
+#### Вход
 
 ```json
 {
@@ -190,6 +218,7 @@ Name=__Host-planly_session; HttpOnly; Secure; SameSite=Lax; Path=/
     "id": "0199c46b-2ef6-7d33-a559-8b5fce35a39c",
     "username": "sergey",
     "email": "user@example.com",
+    "emailVerified": true,
     "avatarUrl": "",
     "displayName": "",
     "weekStartsOn": "monday",

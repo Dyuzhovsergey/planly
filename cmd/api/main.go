@@ -74,6 +74,9 @@ func run() error {
 		ticker := time.NewTicker(5 * time.Minute)
 		defer ticker.Stop()
 		for {
+			if err := authRepository.PurgeDeletedAccounts(signalContext); err != nil && signalContext.Err() == nil {
+				slog.Error("account purge failed")
+			}
 			if err := authRepository.PurgeRegistrations(signalContext); err != nil && signalContext.Err() == nil {
 				slog.Error("registration cleanup failed")
 			}

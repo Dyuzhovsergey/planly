@@ -20,6 +20,7 @@ const (
 
 // AuthService describes authentication operations required by HTTP handlers.
 type AuthService interface {
+	AccountCodeService
 	StartRegistration(context.Context, auth.RegisterInput, string) (auth.Challenge, error)
 	ResendRegistration(context.Context, string, string) (auth.Challenge, error)
 	VerifyRegistration(context.Context, string, string) (auth.AuthResult, error)
@@ -52,8 +53,9 @@ type registerRequest struct {
 }
 
 type loginRequest struct {
-	Username string `json:"username"`
-	Password string `json:"password"`
+	RestoreBefore *time.Time `json:"restoreBefore,omitempty"`
+	Username      string     `json:"username"`
+	Password      string     `json:"password"`
 }
 
 type authResponse struct {
@@ -62,15 +64,16 @@ type authResponse struct {
 }
 
 type userResponse struct {
-	AvatarURL    string    `json:"avatarUrl"`
-	ID           string    `json:"id"`
-	Username     string    `json:"username"`
-	Email        string    `json:"email"`
-	TimeZone     string    `json:"timeZone"`
-	DisplayName  string    `json:"displayName"`
-	WeekStartsOn string    `json:"weekStartsOn"`
-	TimeFormat   string    `json:"timeFormat"`
-	CreatedAt    time.Time `json:"createdAt"`
+	AvatarURL     string    `json:"avatarUrl"`
+	ID            string    `json:"id"`
+	Username      string    `json:"username"`
+	Email         string    `json:"email"`
+	EmailVerified bool      `json:"emailVerified"`
+	TimeZone      string    `json:"timeZone"`
+	DisplayName   string    `json:"displayName"`
+	WeekStartsOn  string    `json:"weekStartsOn"`
+	TimeFormat    string    `json:"timeFormat"`
+	CreatedAt     time.Time `json:"createdAt"`
 }
 
 func newAuthHandler(service AuthService, config AuthConfig) *authHandler {
@@ -88,6 +91,7 @@ func newAuthHandler(service AuthService, config AuthConfig) *authHandler {
 }
 
 func (handler *authHandler) login(response http.ResponseWriter, request *http.Request) {
+	response.Header().Set("Cache-Control", "no-store")
 	if !handler.originAllowed(request) {
 		writeProblem(response, http.StatusForbidden, "origin_not_allowed")
 		return
@@ -100,8 +104,9 @@ func (handler *authHandler) login(response http.ResponseWriter, request *http.Re
 	}
 
 	result, err := handler.service.Login(request.Context(), auth.LoginInput{
-		Username: body.Username,
-		Password: body.Password,
+		Username:      body.Username,
+		RestoreBefore: body.RestoreBefore,
+		Password:      body.Password,
 	})
 	if err != nil {
 		handler.writeAuthError(response, err)
@@ -165,7 +170,12 @@ func (handler *authHandler) clearSessionCookie(response http.ResponseWriter) {
 
 func (handler *authHandler) writeAuthError(response http.ResponseWriter, err error) {
 	var validationErr *auth.ValidationError
+	var pending *auth.DeletionPending
 	switch {
+	case errors.As(err, &pending):
+		writeProblemWithErrors(response, http.StatusConflict, "account_pending_deletion", map[string][]string{"deleteAt": {pending.Deadline.UTC().Format(time.RFC3339Nano)}})
+	case errors.Is(err, auth.ErrEmailUnverified):
+		writeProblem(response, http.StatusForbidden, "email_verification_required")
 	case errors.As(err, &validationErr):
 		writeProblemWithErrors(response, http.StatusUnprocessableEntity, "validation_failed", validationErr.Fields)
 	case errors.Is(err, auth.ErrMailUnavailable):
@@ -220,10 +230,10 @@ func makeUserResponse(user auth.User) userResponse {
 		avatarURL = "/api/v1/me/avatar?v=" + user.AvatarKey
 	}
 	return userResponse{
-		AvatarURL:   avatarURL,
-		ID:          user.ID,
-		Username:    user.Username,
-		Email:       user.Email,
+		AvatarURL: avatarURL,
+		ID:        user.ID,
+		Username:  user.Username,
+		Email:     user.Email, EmailVerified: user.EmailVerified,
 		TimeZone:    user.TimeZone,
 		DisplayName: user.DisplayName, WeekStartsOn: user.WeekStartsOn, TimeFormat: user.TimeFormat,
 		CreatedAt: user.CreatedAt.UTC(),

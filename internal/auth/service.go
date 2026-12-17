@@ -81,11 +81,28 @@ func (service *Service) Login(ctx context.Context, input LoginInput) (AuthResult
 		return AuthResult{}, ErrInvalidCredentials
 	}
 
+	if user.DeleteAt != nil {
+		if !user.DeleteAt.After(service.now()) {
+			return AuthResult{}, ErrInvalidCredentials
+		}
+		if input.RestoreBefore == nil || !user.DeleteAt.Equal(*input.RestoreBefore) {
+			return AuthResult{}, &DeletionPending{Deadline: *user.DeleteAt}
+		}
+	} else if input.RestoreBefore != nil {
+		return AuthResult{}, ErrInvalidCredentials
+	}
+
 	session, sessionToken, csrfToken, err := service.createSession(user.ID)
 	if err != nil {
 		return AuthResult{}, err
 	}
-	if err := service.repository.CreateSession(ctx, session); err != nil {
+	if user.DeleteAt != nil {
+		err = service.repository.RestoreSession(ctx, session, user.PasswordHash, *user.DeleteAt)
+		user.DeleteAt = nil
+	} else {
+		err = service.repository.CreateSession(ctx, session, user.PasswordHash)
+	}
+	if err != nil {
 		return AuthResult{}, err
 	}
 
@@ -241,17 +258,26 @@ func normalizeUsername(username string) string {
 	return strings.ToLower(strings.TrimSpace(username))
 }
 
+func validEmail(email string) bool {
+	parsed, err := mail.ParseAddress(email)
+	return err == nil && parsed.Address == email && len(email) <= maximumEmailLength
+}
+
+func validPassword(password string) bool {
+	n := utf8.RuneCountInString(password)
+	return n >= minimumPasswordLength && n <= maximumPasswordLength
+}
+
 func validateRegistration(username, email, password, timeZone string) *ValidationError {
 	fields := make(map[string][]string)
 
 	if length := len(username); length < minimumUsernameLength || length > maximumUsernameLength || !usernamePattern.MatchString(username) {
 		fields["username"] = []string{"must contain 3 to 32 lowercase Latin letters, digits, dots, underscores, or hyphens and start and end with a letter or digit"}
 	}
-	parsedEmail, err := mail.ParseAddress(email)
-	if err != nil || parsedEmail.Address != email || len(email) > maximumEmailLength {
+	if !validEmail(email) {
 		fields["email"] = []string{"must be a valid email address"}
 	}
-	if length := len([]rune(password)); length < minimumPasswordLength || length > maximumPasswordLength {
+	if !validPassword(password) {
 		fields["password"] = []string{"must contain between 8 and 128 characters"}
 	}
 	if !isValidTimeZone(timeZone) {
