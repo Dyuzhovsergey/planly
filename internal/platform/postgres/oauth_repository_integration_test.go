@@ -254,14 +254,16 @@ func TestOAuthHTTPIntegration(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer p.Close()
-	authService, e := auth.NewService(NewAuthRepository(p))
+	var mail registrationInbox
+	authService, e := auth.NewServiceWithMail(NewAuthRepository(p), &mail)
 	if e != nil {
 		t.Fatal(e)
 	}
 	suffix := time.Now().UnixNano()
 	email := fmt.Sprintf("oauth-http-%d@example.com", suffix)
+	defer p.Exec(ctx, "DELETE FROM registration_sends WHERE email_hash=sha256(convert_to($1,'UTF8'))", email)
 	defer p.Exec(ctx, `DELETE FROM users WHERE email=$1`, email)
-	result, e := authService.Register(ctx, auth.RegisterInput{Username: fmt.Sprintf("oa%d", suffix), Email: email, Password: "test-password-123", TimeZone: "UTC"})
+	result, e := mail.register(ctx, authService, auth.RegisterInput{Username: fmt.Sprintf("oa%d", suffix), Email: email, Password: "test-password-123", TimeZone: "UTC"})
 	if e != nil {
 		t.Fatal(e)
 	}

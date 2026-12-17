@@ -20,7 +20,9 @@ import (
 	"github.com/Dyuzhovsergey/planly/internal/note"
 	"github.com/Dyuzhovsergey/planly/internal/oauth"
 	"github.com/Dyuzhovsergey/planly/internal/platform/postgres"
+	"github.com/Dyuzhovsergey/planly/internal/platform/yandexmail"
 	"github.com/Dyuzhovsergey/planly/internal/recurrence"
+	"github.com/Dyuzhovsergey/planly/internal/reminders"
 	"github.com/Dyuzhovsergey/planly/internal/task"
 )
 
@@ -46,7 +48,17 @@ func run() error {
 	defer database.Close()
 
 	authRepository := postgres.NewAuthRepository(database)
-	authService, err := auth.NewService(authRepository)
+	var mailer auth.CodeSender
+	if email, password := os.Getenv("PLANLY_YANDEX_EMAIL"), os.Getenv("PLANLY_YANDEX_APP_PASSWORD"); email != "" || password != "" {
+		mailer, err = yandexmail.New(email, password)
+		if err != nil {
+			slog.Warn("email registration disabled: check Yandex mail configuration")
+			mailer = nil
+		}
+	} else {
+		slog.Warn("email registration disabled: sender not configured")
+	}
+	authService, err := auth.NewServiceWithMail(authRepository, mailer)
 	if err != nil {
 		return fmt.Errorf("create authentication service: %w", err)
 	}
@@ -54,6 +66,41 @@ func run() error {
 	taskService := task.NewService(taskRepository)
 	eventService := event.NewService(postgres.NewEventRepository(database))
 	birthdayService := birthday.NewService(postgres.NewBirthdayRepository(database))
+	recurrenceService := recurrence.NewService(postgres.NewRecurrenceRepository(database))
+	signalContext, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	go func() {
+		ticker := time.NewTicker(5 * time.Minute)
+		defer ticker.Stop()
+		for {
+			if err := authRepository.PurgeRegistrations(signalContext); err != nil && signalContext.Err() == nil {
+				slog.Error("registration cleanup failed")
+			}
+			select {
+			case <-signalContext.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
+	var pushRegistrations httpapi.PushRegistrations
+	if path := os.Getenv("PLANLY_FCM_CREDENTIALS_FILE"); path != "" {
+		sender, err := reminders.NewFCM(path)
+		if err != nil {
+			return fmt.Errorf("configure Firebase push: %w", err)
+		}
+		store := postgres.NewPushRepository(database)
+		pushRegistrations = store
+		worker := reminders.Worker{
+			Planner: reminders.Planner{Events: eventService, Birthdays: birthdayService, Occurrences: recurrenceService, Leads: store},
+			Store:   store,
+			Sender:  sender,
+		}
+		done := make(chan struct{})
+		go func() { defer close(done); worker.Run(signalContext) }()
+		defer func() { stop(); <-done }()
+	}
 
 	var oauthService *oauth.Service
 	if appConfig.OAuth.ClientID != "" {
@@ -63,7 +110,8 @@ func run() error {
 		Addr: appConfig.HTTPAddr,
 		Handler: httpapi.NewRouter(httpapi.Dependencies{
 			OAuth:      oauthService,
-			Recurrence: recurrence.NewService(postgres.NewRecurrenceRepository(database)),
+			Recurrence: recurrenceService,
+			Push:       pushRegistrations,
 			Avatars:    avatar.NewService(postgres.NewAvatarRepository(database)),
 			Database:   database,
 			Auth:       authService,
@@ -73,6 +121,7 @@ func run() error {
 			Notes:      note.NewService(postgres.NewNoteRepository(database)),
 			AuthConfig: httpapi.AuthConfig{
 				AllowedOrigin: appConfig.AppOrigin,
+				BehindCaddy:   os.Getenv("PLANLY_BEHIND_CADDY") == "true",
 				CookieSecure:  appConfig.CookieSecure,
 			},
 		}),
@@ -85,9 +134,6 @@ func run() error {
 		slog.Info("starting HTTP server", "address", appConfig.HTTPAddr)
 		serverErrors <- server.ListenAndServe()
 	}()
-
-	signalContext, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 
 	select {
 	case err := <-serverErrors:

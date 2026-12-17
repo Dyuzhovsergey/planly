@@ -1,0 +1,19 @@
+{
+  "name": "planly-mobile",
+  "version": "0.1.24",
+  "androidVersionCode": 25,
+  "private": true,
+  "scripts": {
+    "sync": "npm --prefix ../web run build && cap sync android",
+    "apk": "npm run sync && cd android && ./gradlew --no-daemon :app:assembleDebug && cd .. && node scripts/copy-apk.mjs",
+    "check": "cd android && ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug",
+    "open": "cap open android"
+  },
+  "dependencies": {
+    "@capacitor/android": "8.6.0",
+    "@capacitor/core": "8.6.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "8.6.0"
+  }
+}

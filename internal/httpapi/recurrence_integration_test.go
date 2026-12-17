@@ -31,13 +31,15 @@ func TestRecurrenceHTTPIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	authService, err := auth.NewService(postgres.NewAuthRepository(pool))
+	inbox := make(testInbox, 1)
+	authService, err := auth.NewServiceWithMail(postgres.NewAuthRepository(pool), inbox)
 	if err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(NewRouter(Dependencies{Auth: authService, Recurrence: recurrence.NewService(postgres.NewRecurrenceRepository(pool)), Tasks: task.NewService(postgres.NewTaskRepository(pool)), Events: event.NewService(postgres.NewEventRepository(pool)), AuthConfig: AuthConfig{AllowedOrigin: testOrigin}}))
 	defer server.Close()
 	names := []string{fmt.Sprintf("rh_a_%d", time.Now().UnixNano()), fmt.Sprintf("rh_b_%d", time.Now().UnixNano())}
+	defer cleanupRegistrationSends(t, pool, names)
 	defer func() {
 		if _, err := pool.Exec(context.Background(), `DELETE FROM users WHERE username=ANY($1)`, names); err != nil {
 			t.Error(err)
@@ -81,7 +83,8 @@ func TestRecurrenceHTTPIntegration(t *testing.T) {
 	register := func(name string) user {
 		jar, _ := cookiejar.New(nil)
 		u := user{client: &http.Client{Jar: jar, Timeout: 10 * time.Second}}
-		data, _ := call(u, "POST", "/api/v1/auth/register", fmt.Sprintf(`{"username":%q,"email":%q,"password":"integration password 123","timeZone":"Europe/Moscow"}`, name, name+"@example.com"), "", 201, nil)
+		pending, _ := call(u, "POST", "/api/v1/auth/register/start", fmt.Sprintf(`{"username":%q,"email":%q,"password":"integration password 123","timeZone":"Europe/Moscow"}`, name, name+"@example.com"), "", 202, nil)
+		data, _ := call(u, "POST", "/api/v1/auth/register/verify", inbox.verifyBody(t, pending), "", 201, nil)
 		var envelope authResponse
 		if err := json.Unmarshal(data, &envelope); err != nil {
 			t.Fatal(err)

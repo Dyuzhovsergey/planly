@@ -26,6 +26,7 @@ var usernamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*[a-z0-9]$`)
 // Service applies authentication rules independently of HTTP and PostgreSQL.
 type Service struct {
 	repository Repository
+	mail       CodeSender
 	passwords  passwordHasher
 	random     io.Reader
 	now        func() time.Time
@@ -34,8 +35,14 @@ type Service struct {
 
 // NewService builds an authentication service and its timing-safe dummy password hash.
 func NewService(repository Repository) (*Service, error) {
+	return NewServiceWithMail(repository, nil)
+}
+
+// NewServiceWithMail enables registration when a sender has been configured.
+func NewServiceWithMail(repository Repository, sender CodeSender) (*Service, error) {
 	service := &Service{
 		repository: repository,
+		mail:       sender,
 		passwords:  defaultPasswordHasher,
 		random:     cryptoRandom,
 		now:        time.Now,
@@ -48,43 +55,6 @@ func NewService(repository Repository) (*Service, error) {
 	service.dummyHash = dummyHash
 
 	return service, nil
-}
-
-// Register validates a user and atomically persists the user with their first session.
-func (service *Service) Register(ctx context.Context, input RegisterInput) (AuthResult, error) {
-	username := normalizeUsername(input.Username)
-	email := normalizeEmail(input.Email)
-	timeZone := strings.TrimSpace(input.TimeZone)
-	if validationErr := validateRegistration(username, email, input.Password, timeZone); validationErr != nil {
-		return AuthResult{}, validationErr
-	}
-
-	passwordHash, err := service.passwords.Hash(input.Password)
-	if err != nil {
-		return AuthResult{}, err
-	}
-
-	session, sessionToken, csrfToken, err := service.createSession("")
-	if err != nil {
-		return AuthResult{}, err
-	}
-
-	user, err := service.repository.CreateUserAndSession(ctx, CreateUserParams{
-		Username:     username,
-		Email:        email,
-		PasswordHash: passwordHash,
-		TimeZone:     timeZone,
-	}, session)
-	if err != nil {
-		return AuthResult{}, err
-	}
-
-	return AuthResult{
-		User:             user,
-		SessionToken:     sessionToken,
-		CSRFToken:        csrfToken,
-		SessionExpiresAt: session.ExpiresAt,
-	}, nil
 }
 
 // Login verifies credentials and creates a new independent session.
@@ -188,6 +158,7 @@ func (service *Service) Authenticate(ctx context.Context, sessionToken string) (
 	}
 
 	return SessionIdentity{
+		TokenHash: tokenHash,
 		User:      sessionUser.User,
 		CSRFToken: csrfToken,
 	}, nil

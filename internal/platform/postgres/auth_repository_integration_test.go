@@ -165,3 +165,22 @@ func testHash(value string) []byte {
 	hash := sha256.Sum256([]byte(value))
 	return hash[:]
 }
+
+// CreateUserAndSession seeds a pre-verification account for repository tests.
+func (repository *AuthRepository) CreateUserAndSession(
+	ctx context.Context,
+	params auth.CreateUserParams,
+	session auth.Session,
+) (auth.User, error) {
+	tx, err := repository.pool.Begin(ctx)
+	if err != nil {
+		return auth.User{}, fmt.Errorf("begin registration transaction: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	user, err := insertUserAndSession(ctx, tx, params, session, nil)
+	if err != nil {
+		return auth.User{}, err
+	}
+	return user, tx.Commit(ctx)
+}

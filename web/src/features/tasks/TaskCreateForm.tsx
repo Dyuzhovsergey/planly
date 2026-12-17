@@ -1,4 +1,7 @@
 import { DateTimeField } from '../../shared/ui/DateTimeField'
+import { TaskColorPicker } from './TaskColorPicker'
+import type { TaskColor } from './task-colors'
+import { SuccessNotice } from '../../shared/ui/SuccessNotice'
 import { createSeries } from '../recurrence/api'
 import { RepeatPicker } from '../recurrence/RepeatPicker'
 import { ruleDraft, validateRule } from '../recurrence/rule'
@@ -16,6 +19,7 @@ interface TaskCreateFormProps {
   autoFocus?: boolean
   csrfToken: string
   timeZone: string
+  initialDate?: string
   onAuthenticationRequired: () => void
   onCancel?: () => void
   onSeriesCreated?: (series: Series) => void
@@ -27,6 +31,7 @@ type ScheduleType = TaskSchedule['type']
 interface FieldErrors {
   title?: string
   description?: string
+  color?: string
   scheduledAt?: string
   scheduledDate?: string
 }
@@ -36,6 +41,7 @@ export function TaskCreateForm({
   autoFocus = false,
   csrfToken,
   timeZone,
+  initialDate,
   onAuthenticationRequired,
   onCancel,
   onTaskCreated,
@@ -50,9 +56,10 @@ export function TaskCreateForm({
   const [seriesCreated,setSeriesCreated]=useState(false)
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
-  const [scheduleType, setScheduleType] = useState<ScheduleType>('timed')
-  const [scheduledAt, setScheduledAt] = useState('')
-  const [scheduledDate, setScheduledDate] = useState('')
+  const [color, setColor] = useState<TaskColor>('orange')
+  const [scheduleType, setScheduleType] = useState<ScheduleType>(initialDate ? 'allDay' : 'timed')
+  const [scheduledAt, setScheduledAt] = useState(initialDate ? `${initialDate}T09:00` : '')
+  const [scheduledDate, setScheduledDate] = useState(initialDate ?? '')
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
   const [formError, setFormError] = useState<string | null>(null)
@@ -60,6 +67,7 @@ export function TaskCreateForm({
   const [fieldToFocus, setFieldToFocus] = useState<keyof FieldErrors | null>(null)
   const titleInput = useRef<HTMLInputElement>(null)
   const descriptionInput = useRef<HTMLTextAreaElement>(null)
+  const colorInput = useRef<HTMLFieldSetElement>(null)
   const scheduledAtInput = useRef<HTMLFieldSetElement>(null)
   const scheduledDateInput = useRef<HTMLFieldSetElement>(null)
 
@@ -77,6 +85,7 @@ export function TaskCreateForm({
     const inputs = {
       title: titleInput,
       description: descriptionInput,
+      color: colorInput,
       scheduledAt: scheduledAtInput,
       scheduledDate: scheduledDateInput,
     }
@@ -110,7 +119,7 @@ export function TaskCreateForm({
       return { errors }
     }
     return {
-      input: { title: normalizedTitle, description, schedule },
+      input: { title: normalizedTitle, description, schedule, ...(color === 'orange' ? {} : { color }) },
       errors,
     }
   }
@@ -148,6 +157,7 @@ export function TaskCreateForm({
       if(repeating && recurrence?.rule){
         const created=await createSeries('task',{...input,recurrence:recurrence.rule},csrfToken)
         setSeriesCreated(true);onSeriesCreated?.(created)
+        setColor('orange')
         setTitle('');setDescription('');setScheduledAt('');setScheduledDate('');setFieldToFocus('title')
         return
       }
@@ -156,6 +166,7 @@ export function TaskCreateForm({
       onTaskCreated(created)
       setTitle('')
       setDescription('')
+      setColor('orange')
       setScheduledAt('')
       setScheduledDate('')
       setFieldToFocus('title')
@@ -173,6 +184,7 @@ export function TaskCreateForm({
         const nextErrors: FieldErrors = {
           title: apiErrors.title?.[0],
           description: apiErrors.description?.[0],
+          color: apiErrors.color ? 'Выберите цвет из палитры Planly.' : undefined,
           scheduledAt: apiErrors['schedule.at']?.[0],
           scheduledDate: apiErrors['schedule.date']?.[0],
         }
@@ -181,6 +193,8 @@ export function TaskCreateForm({
           setFieldToFocus('title')
         } else if (nextErrors.description) {
           setFieldToFocus('description')
+        } else if (nextErrors.color) {
+          setFieldToFocus('color')
         } else if (nextErrors.scheduledAt) {
           setFieldToFocus('scheduledAt')
         } else if (nextErrors.scheduledDate) {
@@ -271,6 +285,12 @@ export function TaskCreateForm({
             </p>
           )}
         </div>
+
+        <TaskColorPicker value={color} inputRef={colorInput} disabled={isSubmitting} error={fieldErrors.color}
+          onChange={value => {
+            setColor(value)
+            setFieldErrors(current => ({ ...current, color: undefined }))
+          }} />
 
         <fieldset>
           <legend className="text-sm font-medium text-[var(--color-ink)]">Расписание</legend>
@@ -384,7 +404,7 @@ export function TaskCreateForm({
         )}
 
         <RepeatPicker value={rule} onChange={setRule} enabled={repeating} onEnabledChange={value=>{setRepeating(value);setRuleErrors({})}} timed={scheduleType==='timed'} anchor={scheduleType==='timed'?scheduledAt:scheduledDate} errors={ruleErrors} disabled={isSubmitting}/>
-        {seriesCreated && <p role="status" className="text-sm text-[var(--color-accent-strong)]">Серия задач создана.</p>}
+        {seriesCreated && <SuccessNotice onDismiss={() => setSeriesCreated(false)}>Серия задач создана.</SuccessNotice>}
         {formError && (
           <p className="rounded-lg bg-[var(--color-danger-soft)] p-3 text-sm text-[var(--color-danger)]" role="alert">
             {formError}
@@ -392,13 +412,9 @@ export function TaskCreateForm({
         )}
 
         {createdTask && (
-          <div className="rounded-lg bg-[var(--color-success-soft)] p-3 text-sm text-[var(--color-success)]" role="status">
-            <p className="font-medium">Задача создана</p>
-            <p className="mt-1">{createdTask.title}</p>
-            <p className="mt-1 text-[var(--color-success)]">
-              {formatTaskSchedule(createdTask.schedule, timeZone, timeFormat)}
-            </p>
-          </div>
+          <SuccessNotice onDismiss={() => setCreatedTask(null)}>
+            {`Задача создана: ${createdTask.title}. ${formatTaskSchedule(createdTask.schedule, timeZone, timeFormat)}`}
+          </SuccessNotice>
         )}
 
         <div className={`grid gap-2 ${onCancel ? 'sm:grid-cols-2' : ''}`}>

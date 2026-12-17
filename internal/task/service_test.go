@@ -95,6 +95,31 @@ func TestServiceCreateNormalizesTimedTaskAndUsesTrustedOwner(t *testing.T) {
 	}
 }
 
+func TestTaskColorValidation(t *testing.T) {
+	ctx := context.Background()
+	repository := &fakeRepository{}
+	service := NewService(repository)
+	input := CreateInput{Title: "Task", Color: "coral", Schedule: ScheduleInput{Type: "allDay", Date: "2026-12-11"}}
+	if _, err := service.Create(ctx, "owner", input); err != nil || repository.createdParams.Color != "coral" {
+		t.Fatalf("create color = %q, err = %v", repository.createdParams.Color, err)
+	}
+
+	id := "0199c471-a941-7b29-87af-59c00893d91c"
+	color := ""
+	if _, err := service.Update(ctx, "owner", id, UpdateInput{Color: &color}); err != nil {
+		t.Fatal(err)
+	}
+	if repository.updatedParams.Color == nil || *repository.updatedParams.Color != "" {
+		t.Fatalf("update did not receive explicit default color: %+v", repository.updatedParams)
+	}
+	color = "#ff0000"
+	_, err := service.Update(ctx, "owner", id, UpdateInput{Color: &color})
+	var validation *ValidationError
+	if !errors.As(err, &validation) || len(validation.Fields["color"]) == 0 {
+		t.Fatalf("unsupported color error = %v", err)
+	}
+}
+
 func TestServiceCreateParsesAllDayDate(t *testing.T) {
 	repository := &fakeRepository{}
 	service := NewService(repository)

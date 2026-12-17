@@ -53,6 +53,7 @@ type SessionUser struct {
 
 // SessionIdentity contains the public identity restored from a valid session.
 type SessionIdentity struct {
+	TokenHash []byte `json:"-"`
 	User      User
 	CSRFToken string
 }

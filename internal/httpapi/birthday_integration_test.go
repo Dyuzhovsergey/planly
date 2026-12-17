@@ -32,7 +32,8 @@ func TestBirthdayHTTPIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	authService, err := auth.NewService(postgres.NewAuthRepository(pool))
+	inbox := make(testInbox, 1)
+	authService, err := auth.NewServiceWithMail(postgres.NewAuthRepository(pool), inbox)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,6 +42,7 @@ func TestBirthdayHTTPIntegration(t *testing.T) {
 	defer server.Close()
 	suffix := time.Now().UnixNano()
 	names := []string{fmt.Sprintf("bh_a_%d", suffix), fmt.Sprintf("bh_b_%d", suffix)}
+	defer cleanupRegistrationSends(t, pool, names)
 	defer func() {
 		cleanup, stop := context.WithTimeout(context.Background(), 5*time.Second)
 		defer stop()
@@ -87,7 +89,8 @@ func TestBirthdayHTTPIntegration(t *testing.T) {
 		}
 		client := &http.Client{Jar: jar, Timeout: 10 * time.Second}
 		body := fmt.Sprintf(`{"username":%q,"email":%q,"password":"integration password 123","timeZone":"Europe/Berlin"}`, name, name+"@example.com")
-		data := request(client, "POST", "/api/v1/auth/register", body, "", nil, 201)
+		pending := request(client, "POST", "/api/v1/auth/register/start", body, "", nil, 202)
+		data := request(client, "POST", "/api/v1/auth/register/verify", inbox.verifyBody(t, pending), "", nil, 201)
 		var result struct {
 			CSRFToken string `json:"csrfToken"`
 		}

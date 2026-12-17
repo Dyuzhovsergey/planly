@@ -71,6 +71,7 @@ function Picker({ value, timed, label, timeZone, canChangeMode, onApply }: {
   // across a daylight-saving transition or use the device's time zone.
   const today = Temporal.Now.plainDateISO(timeZone)
   const date = dateFrom(value) ?? today
+  const tomorrow = today.add({ days: 1 })
   const [month, setMonth] = useState(() => (dateFrom(value) ?? today).with({ day: 1 }))
   const time = value.includes('T') ? value.slice(11) : '09:00'
   const withTime = timed
@@ -87,13 +88,12 @@ function Picker({ value, timed, label, timeZone, canChangeMode, onApply }: {
   function chooseTime(next: string) { onApply(date.toString() + 'T' + next, true) }
   return <div className="space-y-4">
     <p className="text-xs text-[var(--color-muted)]">{label} · Часовая зона: {timeZone}</p>
-    <div className="grid grid-cols-4 gap-2" aria-label="Ближайшие дни">
-      {Array.from({ length: 4 }, (_, index) => {
-        const day = today.add({ days: index })
+    <div className="grid grid-cols-4 gap-2" role="group" aria-label="Ближайшие дни">
+      {Array.from({ length: 4 }, (_, index) => date.add({ days: index })).filter(day => day.year <= 9999).map(day => {
         return <button type="button" className="planly-date-chip"
           aria-pressed={Boolean(value) && day.equals(date)} aria-label={day.toLocaleString('ru-RU', { dateStyle: 'full' })}
           key={day.toString()} onClick={() => selectDate(day)}>
-          <span className="block text-xs">{index === 0 ? 'Сегодня' : index === 1 ? 'Завтра' : day.toLocaleString('ru-RU', { weekday: 'short' })}</span>
+          <span className="block text-xs">{day.equals(today) ? 'Сегодня' : day.equals(tomorrow) ? 'Завтра' : day.toLocaleString('ru-RU', { weekday: 'short' })}</span>
           <span className="block text-xl font-semibold">{day.day}</span>
           <span className="block text-xs">{day.toLocaleString('ru-RU', { month: 'short' })}</span>
         </button>

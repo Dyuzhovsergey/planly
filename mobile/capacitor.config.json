@@ -1,0 +1,15 @@
+{
+  "appId": "org.planly.app",
+  "appName": "Planly",
+  "webDir": "../web/dist",
+  "plugins": {
+    "SystemBars": {
+      "insetsHandling": "disable"
+    }
+  },
+  "server": {
+    "hostname": "planly-planly.duckdns.org",
+    "androidScheme": "https",
+    "cleartext": false
+  }
+}

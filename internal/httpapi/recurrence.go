@@ -23,6 +23,7 @@ type RecurrenceService interface {
 	GetOccurrence(context.Context, string, recurrence.Kind, string, string) (recurrence.Occurrence, error)
 	UpdateOccurrence(context.Context, string, recurrence.Kind, string, string, int64, recurrence.Patch) (recurrence.Occurrence, error)
 	DeleteOccurrence(context.Context, string, recurrence.Kind, string, string, int64) (int64, error)
+	DeleteFollowing(context.Context, string, recurrence.Kind, string, string, int64) error
 	List(context.Context, string, recurrence.Kind, string, string, string) ([]recurrence.Occurrence, error)
 }
 type recurrenceHandler struct {
@@ -113,7 +114,9 @@ func decodeRecurrence(w http.ResponseWriter, r *http.Request, k recurrence.Kind,
 	}
 	allowed := []string{"title", "description", "schedule"}
 	if k == recurrence.Event {
-		allowed = append(allowed, "location", "link")
+		allowed = append(allowed, "location", "link", "reminderMinutes")
+	} else {
+		allowed = append(allowed, "color")
 	}
 	if instance && k == recurrence.Task {
 		allowed = append(allowed, "completed")
@@ -176,6 +179,11 @@ func contentJSON(c recurrence.Content, k recurrence.Kind) map[string]any {
 	if k == recurrence.Event {
 		result["location"] = c.Location
 		result["link"] = c.Link
+		if c.ReminderMinutes > 0 {
+			result["reminderMinutes"] = c.ReminderMinutes
+		}
+	} else if c.Color != "" {
+		result["color"] = c.Color
 	}
 	return result
 }
@@ -222,11 +230,17 @@ func (h *recurrenceHandler) create(w http.ResponseWriter, r *http.Request) {
 }
 func recurrenceContent(p recurrence.Patch) recurrence.Content {
 	c := recurrence.Content{}
+	if p.ReminderMinutes != nil {
+		c.ReminderMinutes = *p.ReminderMinutes
+	}
 	if p.Title != nil {
 		c.Title = *p.Title
 	}
 	if p.Description != nil {
 		c.Description = *p.Description
+	}
+	if p.Color != nil {
+		c.Color = *p.Color
 	}
 	if p.Location != nil {
 		c.Location = *p.Location
@@ -323,6 +337,19 @@ func (h *recurrenceHandler) deleteOccurrence(w http.ResponseWriter, r *http.Requ
 	w.Header().Set("ETag", recurrenceETag(r.PathValue("id"), next))
 	w.WriteHeader(204)
 }
+func (h *recurrenceHandler) deleteFollowing(w http.ResponseWriter, r *http.Request) {
+	rev, ok := recurrenceRevision(w, r)
+	if !ok {
+		return
+	}
+	identity, _ := sessionIdentityFromContext(r.Context())
+	if err := h.service.DeleteFollowing(r.Context(), identity.User.ID, h.kind, r.PathValue("id"), r.PathValue("date"), rev); err != nil {
+		h.failure(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (h *recurrenceHandler) list(w http.ResponseWriter, r *http.Request) {
 	identity, _ := sessionIdentityFromContext(r.Context())
 	q, ok := parseTaskListQuery(r.URL.RawQuery)

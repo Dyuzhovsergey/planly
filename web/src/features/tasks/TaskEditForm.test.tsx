@@ -48,6 +48,19 @@ afterEach(() => {
 })
 
 describe('TaskEditForm', () => {
+  it('shows the saved color and can change it without resending the schedule', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ ...task, color: 'orange' }))
+    vi.stubGlobal('fetch', fetchMock)
+    renderForm({ ...task, color: 'green', completed: true })
+
+    expect(screen.getByRole('radio', { name: 'Зелёный' })).toBeChecked()
+    fireEvent.click(screen.getByRole('radio', { name: 'Оранжевый' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }))
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce())
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({ color: 'orange' })
+  })
+
   it('prefills current values and disables saving until something changes', () => {
     vi.stubGlobal('fetch', vi.fn())
     renderForm()

@@ -90,6 +90,29 @@ func create(t *testing.T, s *Service, k Kind, d Definition) Series {
 	}
 	return v
 }
+
+func TestTaskColorOverridesAndCompletedSnapshot(t *testing.T) {
+	ctx := context.Background()
+	s := NewService(&memoryRepo{})
+	definition := taskDefinition("2026-12-11")
+	definition.Color = "teal"
+	series := create(t, s, Task, definition)
+
+	override, err := s.UpdateOccurrence(ctx, "owner", Task, series.ID, "2026-12-11", series.Revision,
+		Patch{Color: ptr("pink"), Completed: ptr(true)})
+	if err != nil || override.Color != "pink" || override.CompletedAt == nil {
+		t.Fatalf("completed override = %+v, err = %v", override, err)
+	}
+	_, err = s.Update(ctx, "owner", Task, series.ID, override.Revision, Patch{Color: ptr("green")})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	items, err := s.List(ctx, "owner", Task, "UTC", "2026-12-11", "2026-12-13")
+	if err != nil || len(items) != 2 || items[0].Color != "pink" || items[1].Color != "green" {
+		t.Fatalf("occurrences = %+v, err = %v", items, err)
+	}
+}
 func TestGeneratorDailyWeeklyAndCount(t *testing.T) {
 	ctx := context.Background()
 	for _, test := range []struct {
@@ -371,5 +394,52 @@ func TestContentValidationMatchesStandaloneTypes(t *testing.T) {
 	d.Link = "https://:80"
 	if _, err := s.Create(context.Background(), "owner", Event, d); err == nil {
 		t.Fatal("empty hostname accepted")
+	}
+}
+
+func TestDeleteFollowingPreservesEarlierExceptions(t *testing.T) {
+	ctx := context.Background()
+	repo := &memoryRepo{}
+	s := NewService(repo)
+	firstDate, cutoff := "2027-01-01", "2027-01-02"
+	series := create(t, s, Task, taskDefinition(firstDate))
+	first, err := s.UpdateOccurrence(ctx, "owner", Task, series.ID, firstDate, series.Revision, Patch{Completed: ptr(true)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved, err := s.UpdateOccurrence(ctx, "owner", Task, series.ID, cutoff, first.Revision, Patch{Schedule: &Schedule{Type: "allDay", Date: "2026-12-30"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	revision, err := s.DeleteOccurrence(ctx, "owner", Task, series.ID, "2027-01-03", moved.Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteFollowing(ctx, "other", Task, series.ID, cutoff, revision); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("foreign delete: %v", err)
+	}
+	if err := s.DeleteFollowing(ctx, "owner", Task, series.ID, cutoff, revision-1); !errors.Is(err, ErrRevision) {
+		t.Fatalf("stale delete: %v", err)
+	}
+	if err := s.DeleteFollowing(ctx, "owner", Task, series.ID, cutoff, revision); err != nil {
+		t.Fatal(err)
+	}
+	bundle, err := repo.Get(ctx, "owner", Task, series.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bundle.Series.Revision != revision+1 || bundle.Series.Recurrence.End.Date != firstDate ||
+		len(bundle.Exceptions) != 1 || bundle.Exceptions[0].CompletedAt == nil {
+		t.Fatalf("unexpected series after cutoff: %+v", bundle)
+	}
+	items, err := s.List(ctx, "owner", Task, "UTC", "2026-12-29", "2027-02-01")
+	if err != nil || len(items) != 1 || items[0].Date != firstDate || items[0].CompletedAt == nil {
+		t.Fatalf("instances = %+v, %v", items, err)
+	}
+	if err := s.DeleteFollowing(ctx, "owner", Task, series.ID, firstDate, revision+1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Get(ctx, "owner", Task, series.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("series after deleting its first occurrence and following: %v", err)
 	}
 }

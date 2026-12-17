@@ -1,0 +1,12 @@
+# Optional overlay for compose.server.yaml after Firebase is configured.
+services:
+  api:
+    environment:
+      PLANLY_FCM_CREDENTIALS_FILE: /run/secrets/planly-fcm.json
+    volumes:
+      - type: bind
+        source: ${PLANLY_FCM_CREDENTIALS_HOST_FILE:?Set the local Firebase service account path}
+        target: /run/secrets/planly-fcm.json
+        read_only: true
+        bind:
+          create_host_path: false

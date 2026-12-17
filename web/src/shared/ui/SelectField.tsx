@@ -73,7 +73,9 @@ export function SelectField({ id, label, name, value, options, onValueChange, di
       setActive(event.key === 'Home' ? 0 : event.key === 'End' ? visible.length - 1 : Math.max(0, Math.min(visible.length - 1, activeIndex + (event.key === 'ArrowDown' ? 1 : -1))))
     } else if (event.key === 'Enter' || (event.key === ' ' && !editable)) {
       event.preventDefault(); event.stopPropagation()
-      if (expanded && visible[activeIndex]) choose(visible[activeIndex]); else if (!expanded) show()
+      if (expanded && visible[activeIndex]) choose(visible[activeIndex])
+      else if (!expanded && event.currentTarget instanceof HTMLButtonElement) event.currentTarget.click()
+      else if (!expanded) show()
     } else if (!editable && event.key.length === 1 && !event.ctrlKey && !event.altKey && !event.metaKey) {
       event.preventDefault()
       const now = event.timeStamp
@@ -106,7 +108,7 @@ export function SelectField({ id, label, name, value, options, onValueChange, di
       onMouseDown={event => event.preventDefault()}>
       {visible.length ? visible.map((option, index) => <div key={option.value} id={`${uid}-${index}`} role="option" aria-selected={option.value === value} data-index={index} data-value={option.value}
         className={`flex min-h-11 cursor-pointer items-center justify-between gap-2 rounded-lg px-3 py-2 text-sm transition-colors motion-reduce:transition-none ${index === activeIndex ? 'bg-[var(--color-accent-soft)] text-[var(--color-accent-strong)] ring-1 ring-inset ring-[var(--color-accent)]' : option.value === value ? 'text-[var(--color-accent-strong)]' : 'text-[var(--color-ink)]'}`}
-        onPointerMove={() => setActive(index)} onClick={() => choose(option)}>
+        onPointerMove={event => { if (event.pointerType === 'mouse') setActive(index) }} onClick={() => choose(option)}>
         <span className="min-w-0 break-words">{option.label}</span>{option.value === value && <span aria-hidden="true" className="shrink-0 text-[var(--color-accent-strong)]">✓</span>}
       </div>) : <p className="p-3 text-sm text-[var(--color-muted)]" role="status">Нет подсказок. Можно ввести IANA-зону вручную.</p>}
     </div>, document.body)}

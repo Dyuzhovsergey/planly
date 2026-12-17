@@ -34,3 +34,14 @@ export type SessionState =
   | { status: 'authenticated'; user: User; csrfToken: string }
   | { status: 'anonymous' }
   | { status: 'error' }
+
+export interface RegistrationChallenge {
+  token: string
+  resendAfter: number
+  expiresIn: number
+}
+
+export interface RegistrationProof {
+  token: string
+  code: string
+}

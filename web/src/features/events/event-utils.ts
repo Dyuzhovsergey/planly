@@ -82,6 +82,7 @@ export function validateEventDraft(draft: EventDraft, zone: string, original?: P
 export function eventChanges(original: PlanlyEvent, input: EventInput): Partial<EventInput> {
   const result: Partial<EventInput> = {}
   for (const key of ['title', 'description', 'location', 'link'] as const) if (input[key] !== original[key]) result[key] = input[key]
+  if (input.reminderMinutes !== undefined && (original.reminderMinutes ?? 0) !== input.reminderMinutes) result.reminderMinutes = input.reminderMinutes
   if (JSON.stringify(input.schedule) !== JSON.stringify(original.schedule)) result.schedule = input.schedule
   return result
 }

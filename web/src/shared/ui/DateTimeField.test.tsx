@@ -38,6 +38,22 @@ describe('inline DateTimeField', () => {
     fireEvent.click(screen.getByRole('button', { name: /суббота, 2 января 2027/ }))
     expect(screen.getByTestId('value')).toHaveTextContent('2027-01-02T09:00')
   })
+  it('starts the four suggested days at the selected date and keeps the selected time', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-14T10:00:00Z'))
+    render(<Field initial="2026-12-18T09:00" />)
+    const suggestions = within(screen.getByRole('group', { name: 'Ближайшие дни' }))
+    const cards = suggestions.getAllByRole('button')
+    expect(cards.map(card => card.getAttribute('aria-label'))).toEqual([
+      'пятница, 18 декабря 2026 г.', 'суббота, 19 декабря 2026 г.',
+      'воскресенье, 20 декабря 2026 г.', 'понедельник, 21 декабря 2026 г.',
+    ])
+    expect(cards[0]).toHaveAttribute('aria-pressed', 'true')
+    expect(suggestions.queryByText('Сегодня')).not.toBeInTheDocument()
+    fireEvent.click(cards[1])
+    expect(screen.getByTestId('value')).toHaveTextContent('2026-12-19T09:00')
+    expect(suggestions.getAllByRole('button')[0]).toHaveAttribute('aria-label', 'суббота, 19 декабря 2026 г.')
+  })
   it('navigates December/January and selects February 29 without UTC conversion', () => {
     render(<Field initial="2027-12-31" timed={false} />)
     fireEvent.click(screen.getByRole('button', { name: 'Выбрать другую дату' }))

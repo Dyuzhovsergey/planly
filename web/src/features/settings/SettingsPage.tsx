@@ -2,6 +2,7 @@ import { AliceSettings } from '../oauth/AliceSettings'
 import { SelectField } from '../../shared/ui/SelectField'
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { AvatarSettings } from './AvatarSettings'
+import { AndroidPushSettings } from '../push/AndroidPushSettings'
 import type { AvatarChange } from './avatar'
 import { ApiError } from '../../shared/api/client'
 import { SegmentedControl } from '../../shared/ui/SegmentedControl'
@@ -9,8 +10,8 @@ import { SuccessNotice } from '../../shared/ui/SuccessNotice'
 import type { AuthEnvelope, User } from '../session/types'
 import { profileChanges, profileSettings, timeZones, validateProfile, type ProfileSettings, type ProfileUpdate } from './profile'
 
-interface Props { aliceCSRFToken?: string; onSaveAvatar: (change: AvatarChange) => Promise<AuthEnvelope>; user: User; onSave: (changes: ProfileUpdate) => Promise<AuthEnvelope>; onAuthenticationRequired: () => void; onClose: () => void }
-export function SettingsPage({ aliceCSRFToken, user, onSave, onAuthenticationRequired, onClose, onSaveAvatar }: Props) {
+interface Props { csrfToken?: string; onSaveAvatar: (change: AvatarChange) => Promise<AuthEnvelope>; user: User; onSave: (changes: ProfileUpdate) => Promise<AuthEnvelope>; onAuthenticationRequired: () => void; onClose: () => void }
+export function SettingsPage({ csrfToken, user, onSave, onAuthenticationRequired, onClose, onSaveAvatar }: Props) {
   const [original, setOriginal] = useState(() => profileSettings(user))
   const [draft, setDraft] = useState(original)
   const [busy, setBusy] = useState(false)
@@ -56,8 +57,9 @@ export function SettingsPage({ aliceCSRFToken, user, onSave, onAuthenticationReq
       <button className="planly-button-secondary size-11 shrink-0 p-0" type="button" aria-label="Закрыть настройки" title="Вернуться в календарь" onClick={onClose}>×</button>
     </div>
     <p className="mt-2 text-sm leading-6 text-[var(--color-muted)]">Профиль и календарь на ваших устройствах.</p>
-    {aliceCSRFToken && <AliceSettings csrf={aliceCSRFToken} />}
+    {csrfToken && <AliceSettings csrf={csrfToken} />}
     <AvatarSettings user={user} onSave={onSaveAvatar} onAuthenticationRequired={onAuthenticationRequired} />
+    <AndroidPushSettings owner={user.id} csrf={csrfToken} />
     <form ref={formRef} className="mt-6 space-y-4" onSubmit={(e) => void submit(e)} noValidate aria-busy={busy}>
       <fieldset className="planly-card min-w-0 space-y-5 p-5 sm:p-6" disabled={busy}>
         <legend className="sr-only">Профиль</legend>
@@ -88,7 +90,7 @@ export function SettingsPage({ aliceCSRFToken, user, onSave, onAuthenticationReq
         <p className="text-xs leading-5 text-[var(--color-muted)]">Формат применяется к календарю, спискам и карточкам. Поля выбора даты и времени используют формат браузера.</p>
       </fieldset>
       {error && <p className="planly-error" role="alert">{error}</p>}
-      {notice && <SuccessNotice>{notice}</SuccessNotice>}
+      {notice && <SuccessNotice onDismiss={() => setNotice(null)}>{notice}</SuccessNotice>}
       <div className="flex flex-wrap gap-3">
         <button className="planly-button-primary min-h-11" type="submit" disabled={busy || !changed}>{busy ? 'Сохраняем…' : 'Сохранить настройки'}</button>
         <button className="planly-button-secondary min-h-11" type="button" disabled={busy || !changed} onClick={() => { setDraft(original); setErrors({}); setError(null); setNotice(null) }}>Сбросить изменения</button>

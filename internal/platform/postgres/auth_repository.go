@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/Dyuzhovsergey/planly/internal/auth"
 	"github.com/jackc/pgx/v5"
@@ -23,24 +24,13 @@ func NewAuthRepository(pool *pgxpool.Pool) *AuthRepository {
 	return &AuthRepository{pool: pool}
 }
 
-// CreateUserAndSession creates both records in one transaction.
-func (repository *AuthRepository) CreateUserAndSession(
-	ctx context.Context,
-	params auth.CreateUserParams,
-	session auth.Session,
-) (auth.User, error) {
-	tx, err := repository.pool.Begin(ctx)
-	if err != nil {
-		return auth.User{}, fmt.Errorf("begin registration transaction: %w", err)
-	}
-	defer tx.Rollback(ctx)
-
+func insertUserAndSession(ctx context.Context, tx pgx.Tx, params auth.CreateUserParams, session auth.Session, verifiedAt *time.Time) (auth.User, error) {
 	var user auth.User
-	err = tx.QueryRow(ctx, `
-		INSERT INTO users (username, email, password_hash, time_zone)
-		VALUES ($1, $2, $3, $4)
+	err := tx.QueryRow(ctx, `
+		INSERT INTO users (username, email, password_hash, time_zone, email_verified_at)
+		VALUES ($1, $2, $3, $4, $5)
 		RETURNING id, username, email, password_hash, time_zone, display_name, week_starts_on, time_format, avatar_key, created_at, updated_at
-	`, params.Username, params.Email, params.PasswordHash, params.TimeZone).Scan(
+	`, params.Username, params.Email, params.PasswordHash, params.TimeZone, verifiedAt).Scan(
 		&user.ID,
 		&user.Username,
 		&user.Email,
@@ -65,10 +55,6 @@ func (repository *AuthRepository) CreateUserAndSession(
 		VALUES ($1, $2, $3, $4, $5)
 	`, session.TokenHash, user.ID, session.CSRFTokenHash, session.CreatedAt, session.ExpiresAt); err != nil {
 		return auth.User{}, fmt.Errorf("insert registration session: %w", err)
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return auth.User{}, fmt.Errorf("commit registration transaction: %w", err)
 	}
 
 	return user, nil

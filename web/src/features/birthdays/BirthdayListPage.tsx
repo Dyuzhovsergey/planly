@@ -53,8 +53,7 @@ export function BirthdayListPage({ timeZone, csrfToken, onAuthenticationRequired
         {q && <button type="button" className="planly-button-secondary" onClick={() => { change(view, '', true); searchRef.current?.focus() }}>Очистить поиск</button>}
       </div>
     </div>
-    {notice && <SuccessNotice className="mb-4">{notice}</SuccessNotice>}
-    {data.status === 'loading' && <p role="status" className="py-8 text-center text-[var(--color-muted)]">Загружаем дни рождения…</p>}
+    {notice && <SuccessNotice onDismiss={() => setNotice(null)} className="mb-4">{notice}</SuccessNotice>}
     {data.status === 'error' && <div className="planly-error" role="alert"><p>Не удалось загрузить дни рождения.</p><button type="button" className="planly-button-secondary mt-3" onClick={data.refresh}>Повторить</button></div>}
     {data.status === 'loaded' && <>
       <p className="mb-3 text-sm text-[var(--color-muted)]" role="status">Показано {count} из {view === 'all' ? data.records.length : data.occurrences.length}</p>

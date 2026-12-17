@@ -24,12 +24,14 @@ type ScheduleInput struct {
 
 // CreateInput contains untrusted event creation values.
 type CreateInput struct {
+	ReminderMinutes                    int
 	Title, Description, Location, Link string
 	Schedule                           ScheduleInput
 }
 
 // UpdateInput contains optional untrusted changes; nil means unchanged.
 type UpdateInput struct {
+	ReminderMinutes                    *int
 	Title, Description, Location, Link *string
 	Schedule                           *ScheduleInput
 }
@@ -47,12 +49,14 @@ func NewService(repository Repository) *Service { return &Service{repository: re
 func (s *Service) Create(ctx context.Context, userID string, input CreateInput) (Event, error) {
 	fields := make(map[string][]string)
 	params := CreateParams{
-		Title:       normalizeText("title", input.Title, 1, 200, fields),
-		Description: normalizeText("description", input.Description, 0, 10000, fields),
-		Location:    normalizeText("location", input.Location, 0, 500, fields),
-		Link:        normalizeLink(input.Link, fields),
+		ReminderMinutes: input.ReminderMinutes,
+		Title:           normalizeText("title", input.Title, 1, 200, fields),
+		Description:     normalizeText("description", input.Description, 0, 10000, fields),
+		Location:        normalizeText("location", input.Location, 0, 500, fields),
+		Link:            normalizeLink(input.Link, fields),
 	}
 	params.Schedule = parseEventSchedule(input.Schedule, fields)
+	validateReminderMinutes(input.ReminderMinutes, fields)
 	if len(fields) > 0 {
 		return Event{}, &ValidationError{Fields: fields}
 	}
@@ -73,7 +77,10 @@ func (s *Service) Update(ctx context.Context, userID, id string, input UpdateInp
 		return Event{}, ErrNotFound
 	}
 	fields := make(map[string][]string)
-	params := UpdateParams{}
+	params := UpdateParams{ReminderMinutes: input.ReminderMinutes}
+	if input.ReminderMinutes != nil {
+		validateReminderMinutes(*input.ReminderMinutes, fields)
+	}
 	for _, field := range []struct {
 		name     string
 		value    *string
@@ -98,7 +105,7 @@ func (s *Service) Update(ctx context.Context, userID, id string, input UpdateInp
 		schedule := parseEventSchedule(*input.Schedule, fields)
 		params.Schedule = &schedule
 	}
-	if input.Title == nil && input.Description == nil && input.Location == nil && input.Link == nil && input.Schedule == nil {
+	if input.Title == nil && input.Description == nil && input.Location == nil && input.Link == nil && input.Schedule == nil && input.ReminderMinutes == nil {
 		fields["body"] = []string{"must contain at least one event field"}
 	}
 	if len(fields) > 0 {

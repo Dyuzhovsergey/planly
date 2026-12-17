@@ -62,11 +62,13 @@ type Rule struct {
 
 // Content contains effective fields; event-only fields are projected by HTTP.
 type Content struct {
-	Title       string   `json:"title"`
-	Description string   `json:"description"`
-	Location    string   `json:"location"`
-	Link        string   `json:"link"`
-	Schedule    Schedule `json:"schedule"`
+	ReminderMinutes int      `json:"reminderMinutes,omitempty"`
+	Title           string   `json:"title"`
+	Description     string   `json:"description"`
+	Color           string   `json:"color,omitempty"`
+	Location        string   `json:"location"`
+	Link            string   `json:"link"`
+	Schedule        Schedule `json:"schedule"`
 }
 
 // Definition is the base content and recurrence configuration.
@@ -88,13 +90,15 @@ type Series struct {
 
 // Patch preserves explicit field presence, including empty strings and false.
 type Patch struct {
-	Title       *string   `json:"title,omitempty"`
-	Description *string   `json:"description,omitempty"`
-	Location    *string   `json:"location,omitempty"`
-	Link        *string   `json:"link,omitempty"`
-	Schedule    *Schedule `json:"schedule,omitempty"`
-	Recurrence  *Rule     `json:"recurrence,omitempty"`
-	Completed   *bool     `json:"completed,omitempty"`
+	ReminderMinutes *int      `json:"reminderMinutes,omitempty"`
+	Title           *string   `json:"title,omitempty"`
+	Description     *string   `json:"description,omitempty"`
+	Color           *string   `json:"color,omitempty"`
+	Location        *string   `json:"location,omitempty"`
+	Link            *string   `json:"link,omitempty"`
+	Schedule        *Schedule `json:"schedule,omitempty"`
+	Recurrence      *Rule     `json:"recurrence,omitempty"`
+	Completed       *bool     `json:"completed,omitempty"`
 }
 
 // Exception stores an override, cancellation and optional frozen completed task.

@@ -1,0 +1,5 @@
+artifacts/
+.toolchain/
+*.jks
+*.keystore
+android/app/google-services.json

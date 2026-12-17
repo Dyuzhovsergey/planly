@@ -142,7 +142,7 @@ expect_status 422 "$temporary_directory/register" \
     --header "Origin: $allowed_origin" \
     --header 'Content-Type: application/json' \
     --data '{}' \
-    "$web_url/api/v1/auth/register"
+    "$web_url/api/v1/auth/register/start"
 grep -q '"code":"validation_failed"' "$temporary_directory/register" || fail "Origin check returned an unexpected problem"
 log "Nginx preserved the allowed browser Origin"
 

@@ -2,15 +2,22 @@ import { changeField } from '../../shared/ui/date-time-testing'
 import { CalendarPreferencesContext } from '../../shared/calendar/preferences'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, useLocation, useNavigate } from 'react-router'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { getBirthday, listBirthdayOccurrences, saveBirthday } from '../birthdays/api'
 import { getEvent, listEvents, saveEvent } from '../events/api'
+import { useOccurrences } from '../recurrence/useOccurrences'
 import { TaskCalendarDashboard } from './TaskCalendarDashboard'
 import type { Task } from './types'
 
 interface CalendarMockProps {
   initialView: string
+  eventDisplay: string
+  eventContent: (info: {
+    view: { type: string }
+    event: { title: string; allDay: boolean; extendedProps: Record<string, unknown> }
+    timeText: string
+  }) => React.ReactElement
   firstDay: number
   eventTimeFormat: { hour12: boolean }
   slotHeaderFormat: { hour12: boolean }
@@ -21,6 +28,7 @@ interface CalendarMockProps {
     end: Date
     view: { type: string; calendar: typeof calendarHarness.api }
   }) => void
+  dateClick: (info: { dateStr: string; dayEl: HTMLElement }) => void
   eventClick: (info: unknown) => void
   eventDrop: (info: unknown) => void
 }
@@ -74,6 +82,11 @@ vi.mock('@fullcalendar/react', () => ({
         <button type="button" onClick={() => showRange('timeGridDay', '2026-10-21')}>
           Перейти к дню
         </button>
+        <div>
+          <button type="button" className="planly-calendar-date-action" onClick={(event) => {
+            props.dateClick({ dateStr: '2026-11-02T18:00:00+03:00', dayEl: event.currentTarget.parentElement! })
+          }}>Выбрать 2 ноября</button>
+        </div>
         {props.events[0] && <button type="button" onClick={() => props.eventClick({ event: { id: props.events[0]?.id } })}>Открыть запись календаря</button>}
         {props.events[0] && (
           <button
@@ -142,6 +155,11 @@ function renderDashboard(onAuthenticationRequired = vi.fn(), initialPath = '/app
   }
 }
 
+beforeEach(() => {
+  vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-10-01T09:00:00Z'))
+  vi.mocked(useOccurrences).mockReturnValue({ items: [], status: 'loaded', limited: false, refresh: vi.fn() })
+})
+
 afterEach(() => {
   cleanup()
   calendarHarness.props = null
@@ -157,6 +175,113 @@ afterEach(() => {
 })
 
 describe('TaskCalendarDashboard', () => {
+  it('prioritizes names in month cells and retains details for assistive technology', () => {
+    renderDashboard(vi.fn(), '/app?view=month&date=2026-10-20')
+    const calendar = calendarHarness.props!
+    expect(calendar.eventDisplay).toBe('block')
+    const view = { type: 'dayGridMonth' }
+    const meeting = {
+      title: 'Поездка в Москву', allDay: false, extendedProps: { kind: 'event', recurring: true },
+    }
+    const { container, rerender } = render(calendar.eventContent({ view, event: meeting, timeText: '09:15' }))
+    expect(container.querySelector('.planly-event-title')).toHaveTextContent(meeting.title)
+    expect(container.querySelector('.sr-only')).toHaveTextContent('Мероприятие · Повторение: Поездка в Москву · 09:15')
+    expect(container.querySelector('svg')).toBeNull()
+
+    const birthday = {
+      title: 'Лиза · 36 лет', allDay: true, extendedProps: { kind: 'birthday', occurrence: { name: 'Лиза' } },
+    }
+    rerender(calendar.eventContent({ view, event: birthday, timeText: '' }))
+    expect(container.querySelectorAll('.planly-event-title svg')).toHaveLength(1)
+    expect(container.querySelector('.planly-event-title')).toHaveTextContent(/^Лиза$/)
+    expect(container.querySelector('.sr-only')).toHaveTextContent('День рождения: Лиза · 36 лет')
+
+    const recurringTask = { title: 'Тренировка', allDay: true, extendedProps: { recurring: true } }
+    rerender(calendar.eventContent({ view, event: recurringTask, timeText: '' }))
+    expect(container.querySelectorAll('svg')).toHaveLength(1)
+    expect(container.querySelector('.planly-event-title')).toHaveTextContent(recurringTask.title)
+    expect(container.querySelector('.sr-only')).toHaveTextContent('Задача · Повторение: Тренировка')
+
+    rerender(calendar.eventContent({ view: { type: 'timeGridWeek' }, event: meeting, timeText: '09:15' }))
+    expect(container.querySelectorAll('svg')).toHaveLength(2)
+    expect(container.querySelector('.planly-event-time')).toHaveTextContent('09:15')
+  })
+
+  it('groups upcoming repetitions, opens a later date and advances after completion', async () => {
+    const actual = await vi.importActual<typeof import('../recurrence/useOccurrences')>('../recurrence/useOccurrences')
+    vi.mocked(useOccurrences).mockImplementation(actual.useOccurrences)
+    const seriesId = 'c41535fa-5a93-4775-ac6d-6254e4dc7b01'
+    const repeats = Array.from({ length: 9 }, (_, index) => {
+      const date = `2026-10-0${index + 1}`
+      return {
+        kind: 'task', title: 'Тренировка', description: '', seriesId,
+        occurrenceDate: date, seriesRevision: 1, isException: false, completedAt: null as string | null,
+        schedule: { type: 'allDay', date },
+      }
+    })
+    const fetchMock = vi.fn(async (path: string, init?: RequestInit) => {
+      if (path.startsWith('/api/v1/task-series/occurrences?')) return jsonResponse({ items: repeats })
+      if (path.startsWith(`/api/v1/task-series/${seriesId}/occurrences/`)) {
+        const occurrence = repeats.find(value => path.endsWith(value.occurrenceDate))!
+        if (init?.method === 'PATCH') occurrence.completedAt = '2026-10-01T10:00:00Z'
+        return jsonResponse(occurrence)
+      }
+      return jsonResponse({ items: path.startsWith('/api/v1/tasks?') ? [task] : [] })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    renderDashboard()
+    fireEvent.click(screen.getByRole('button', { name: 'Показать диапазон' }))
+
+    const agenda = within(await screen.findByRole('list', { name: 'Предстоящие задачи' }))
+    const expand = await agenda.findByText('Ещё 8 повторений')
+    expect(agenda.getAllByRole('button', { name: 'Редактировать задачу Тренировка' })).toHaveLength(1)
+    expect(agenda.getByText(task.title)).toBeInTheDocument()
+    expect(calendarHarness.props?.events).toHaveLength(10)
+
+    fireEvent.click(expand)
+    const next = agenda.getByRole('button', { name: /Тренировка · 02\.10\.2026/ })
+    fireEvent.click(next)
+    const dialog = within(await screen.findByRole('dialog', { name: 'Повторение' }))
+    expect(await dialog.findByText(/Исходная дата повторения: 2026-10-02/)).toBeInTheDocument()
+    fireEvent.click(dialog.getByRole('button', { name: 'Закрыть окно' }))
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Завершить задачу Тренировка' }))
+    expect(await screen.findByText(/Ближайшее · 02\.10\.2026/)).toBeInTheDocument()
+    expect(screen.getByText('Ещё 7 повторений')).toBeInTheDocument()
+    expect(fetchMock).toHaveBeenCalledWith(
+      `/api/v1/task-series/${seriesId}/occurrences/2026-10-01`,
+      expect.objectContaining({ method: 'PATCH' }),
+    )
+  })
+
+  it('filters all three upcoming panels while preserving past calendar entries', async () => {
+    const past = { ...task, id: 'past', title: 'Прошлая задача', schedule: { type: 'timed', at: '2026-10-01T08:00:00Z' } }
+    const done = { ...task, id: 'done', title: 'Готовая задача', completed: true }
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ items: [past, done, task] })))
+    vi.mocked(listBirthdayOccurrences).mockResolvedValue({ items: [
+      { birthdayId: 'old', name: 'Прошлый день рождения', date: '2026-09-30', age: 20 },
+      { birthdayId: 'today', name: 'Сегодня день рождения', date: '2026-10-01', age: 21 },
+    ] })
+    const base = { description: '', location: '', link: '', createdAt: '', updatedAt: '' }
+    vi.mocked(listEvents).mockResolvedValue({ items: [
+      { ...base, id: 'ended', title: 'Прошедшая встреча', schedule: { type: 'timed', start: '2026-10-01T07:00:00Z', end: '2026-10-01T09:00:00Z' } },
+      { ...base, id: 'ongoing', title: 'Текущая встреча', schedule: { type: 'timed', start: '2026-10-01T08:00:00Z', end: '2026-10-01T10:00:00Z' } },
+    ] })
+    renderDashboard()
+    fireEvent.click(screen.getByRole('button', { name: 'Показать диапазон' }))
+    const panel = within(await screen.findByRole('complementary', { name: 'Панель задач' }))
+    expect(await panel.findByText(task.title)).toBeInTheDocument()
+    expect(await panel.findByText('Сегодня день рождения')).toBeInTheDocument()
+    expect(await panel.findByText('Текущая встреча')).toBeInTheDocument()
+    for (const title of ['Прошлая задача', 'Готовая задача', 'Прошлый день рождения', 'Прошедшая встреча']) expect(panel.queryByText(title)).not.toBeInTheDocument()
+    expect(calendarHarness.props?.events).toHaveLength(7)
+    vi.mocked(Date.now).mockReturnValue(Date.parse('2026-10-02T09:00:00Z'))
+    fireEvent.focus(window)
+    expect(panel.queryByRole('region', { name: 'Дни рождения' })).not.toBeInTheDocument()
+    expect(panel.queryByRole('region', { name: 'Мероприятия' })).not.toBeInTheDocument()
+    expect(calendarHarness.props?.events).toHaveLength(7)
+  })
+
   it('changes the view through the shared control and restores the selection on Back', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse({ items: [] })))
     renderDashboard(vi.fn(), '/app?view=month&date=2026-10-01&source=test')
@@ -222,6 +347,49 @@ describe('TaskCalendarDashboard', () => {
     expect(screen.queryByRole('heading', { name: 'Новая задача' })).not.toBeInTheDocument()
     expect(addButton).toHaveFocus()
     expect(fetchMock).toHaveBeenCalledTimes(3)
+  })
+
+  it('creates a task on the clicked date and returns focus to the calendar day', async () => {
+    const clickedDate = '2026-11-02'
+    const created = { ...task, schedule: { type: 'allDay', date: clickedDate } }
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(created, 201))
+    vi.stubGlobal('fetch', fetchMock)
+    renderDashboard(undefined, '/app?view=month&date=2026-10-01')
+    const day = screen.getByRole('button', { name: 'Выбрать 2 ноября' })
+    fireEvent.click(day)
+    expect(screen.getByRole('dialog')).toHaveTextContent('2 ноября 2026')
+    expect(screen.getByRole('dialog')).toHaveFocus()
+    fireEvent.click(screen.getByRole('button', { name: 'Задачу' }))
+    expect(screen.getByLabelText('Весь день')).toBeChecked()
+    fireEvent.change(screen.getByLabelText('Название'), { target: { value: created.title } })
+    fireEvent.click(screen.getByRole('button', { name: 'Создать задачу' }))
+    expect(await screen.findByText(`Задача «${created.title}» создана.`)).toBeInTheDocument()
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).schedule).toEqual({ type: 'allDay', date: clickedDate })
+    expect(day).toHaveFocus()
+  })
+
+  it('passes the clicked date to meeting and birthday forms and clears it for the plus button', () => {
+    renderDashboard(undefined, '/app?view=month&date=2026-10-01')
+    const day = screen.getByRole('button', { name: 'Выбрать 2 ноября' })
+    fireEvent.click(day)
+    fireEvent.click(screen.getByRole('button', { name: 'Мероприятие' }))
+    fireEvent.click(screen.getByLabelText('Весь день'))
+    for (const label of ['Начало', 'Окончание']) {
+      fireEvent.click(screen.getByRole('button', { name: label }))
+      const field = within(screen.getByRole('group', { name: label }))
+      fireEvent.click(field.getByRole('button', { name: 'Выбрать другую дату' }))
+      expect(field.getByLabelText('Дата вручную')).toHaveValue('2026-11-02')
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Отмена' }))
+    fireEvent.click(day)
+    fireEvent.click(screen.getByRole('button', { name: 'День рождения' }))
+    expect(screen.getByLabelText('День')).toHaveValue(2)
+    expect(screen.getByLabelText('Месяц')).toHaveValue('11')
+    fireEvent.click(screen.getByRole('button', { name: 'Отмена' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить запись' }))
+    fireEvent.click(screen.getByRole('button', { name: 'День рождения' }))
+    expect(screen.getByLabelText('День')).toHaveValue(1)
+    expect(screen.getByLabelText('Месяц')).toHaveValue('10')
   })
 
   it('restores the calendar view and date from the URL', () => {
@@ -371,7 +539,7 @@ describe('TaskCalendarDashboard', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Завершить задачу Позвонить врачу' }))
 
-    expect(await screen.findByRole('button', { name: 'Открыть повторно задачу Позвонить врачу' })).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Завершить задачу Позвонить врачу' })).not.toBeInTheDocument())
     expect(screen.getByTestId('calendar-task-editable')).toHaveTextContent('false')
     expect(JSON.parse(fetchMock.mock.calls[1][1].body as string)).toEqual({ completed: true })
   })
@@ -466,7 +634,8 @@ describe('TaskCalendarDashboard', () => {
     expect(init.body).toBeUndefined()
   })
 
-  it.each([['/app', 'dayGridMonth'], ['/app?view=day&date=2026-11-03', 'timeGridDay'], ['/app?view=week&date=2026-11-03', 'timeGridWeek']])('uses month by default and respects explicit views on narrow screens: %s', (path, view) => {
+  it.each([['/app', 'dayGridMonth'], ['/app?view=day&date=2026-11-03', 'timeGridDay'], ['/app?view=week&date=2026-11-03', 'timeGridWeek']])('uses month by default and respects explicit views on Android: %s', (path, view) => {
+    vi.stubGlobal('Capacitor', { getPlatform: () => 'android' })
     vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({
       matches: true,
       addEventListener: vi.fn(),
@@ -477,18 +646,30 @@ describe('TaskCalendarDashboard', () => {
     renderDashboard(vi.fn(), path)
 
     expect(screen.getByTestId('calendar')).toHaveAttribute('data-view', view)
-    expect(screen.getByRole('heading', { name: 'Задачи выбранного дня' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Предстоящие задачи' })).not.toBeInTheDocument()
+  })
+
+  it('renders the calendar without loading copy or empty panels while data is in flight', () => {
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(() => undefined)))
+    vi.mocked(listEvents).mockImplementation(() => new Promise(() => undefined))
+    vi.mocked(listBirthdayOccurrences).mockImplementation(() => new Promise(() => undefined))
+    renderDashboard()
+    fireEvent.click(screen.getByRole('button', { name: 'Показать диапазон' }))
+
+    expect(screen.getByTestId('calendar')).toBeInTheDocument()
+    expect(screen.queryByText(/Загружаем/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('complementary', { name: 'Панель задач' })).not.toBeInTheDocument()
   })
 
   it('collapses filters without resetting the chosen visibility', () => {
     vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(() => undefined)))
     renderDashboard()
-    const toggle = screen.getByRole('button', { name: /Фильтр/ })
+    const toggle = screen.getByRole('button', { name: 'Фильтр' })
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
     expect(screen.queryByRole('checkbox', { name: 'Задачи' })).not.toBeInTheDocument()
     fireEvent.click(toggle)
     fireEvent.click(screen.getByRole('checkbox', { name: 'Задачи' }))
-    expect(toggle).toHaveTextContent('2/3')
+    expect(toggle).toHaveTextContent(/^Фильтр$/)
     fireEvent.click(toggle)
     expect(screen.queryByRole('checkbox', { name: 'Задачи' })).not.toBeInTheDocument()
     fireEvent.click(toggle)
@@ -588,4 +769,4 @@ describe('TaskCalendarDashboard', () => {
 
 })
 
-vi.mock('../recurrence/useOccurrences',()=>({useOccurrences:()=>({items:[],status:'loaded',limited:false,refresh:vi.fn()})}))
+vi.mock('../recurrence/useOccurrences', () => ({ useOccurrences: vi.fn() }))

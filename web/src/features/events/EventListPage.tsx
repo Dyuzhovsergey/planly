@@ -1,3 +1,4 @@
+import { useScheduleClock } from '../../shared/calendar/useScheduleClock'
 import { SegmentedControl } from '../../shared/ui/SegmentedControl'
 import { useOccurrences } from '../recurrence/useOccurrences'
 import { occurrenceEvent, sortCalendarItems } from '../recurrence/view'
@@ -27,14 +28,9 @@ export function EventListPage({ timeZone, csrfToken, onAuthenticationRequired }:
   const repeats=useOccurrences('event',range,timeZone,onAuthenticationRequired)
   const meetings=useMemo(()=>sortCalendarItems([...data.items,...repeats.items.map(occurrenceEvent)],timeZone),[data.items,repeats.items,timeZone])
   const query = useDeferredValue(q)
-  const [now, setNow] = useState(() => Date.now())
-  useEffect(() => {
-    const tick = () => setNow(Date.now())
-    const timer = window.setInterval(tick, 1000)
-    window.addEventListener('focus', tick)
-    document.addEventListener('visibilitychange', tick)
-    return () => { window.clearInterval(timer); window.removeEventListener('focus', tick); document.removeEventListener('visibilitychange', tick) }
-  }, [])
+  const timeBoundaries = useMemo(() => meetings.flatMap(({ schedule }) =>
+    schedule.type === 'timed' ? [Date.parse(schedule.end)] : []), [meetings])
+  const now = useScheduleClock(timeZone, timeBoundaries)
   const past = meetings.filter(event => eventIsPast(event, timeZone, now)).length
   const visible = meetings.filter((event) => eventIsPast(event, timeZone, now) === (status === 'past') && eventMatches(event, query))
   const [dialog, setDialog] = useState<PlanlyEvent | 'create' | null>(null)
@@ -71,8 +67,7 @@ export function EventListPage({ timeZone, csrfToken, onAuthenticationRequired }:
     </div>
     <SegmentedControl className="mb-4" label="Период мероприятий" value={status} options={[{value:'upcoming',label:`Предстоящие · ${meetings.length-past}`},{value:'past',label:`Прошедшие · ${past}`}]} onValueChange={value => {const next=eventSearchParams(params,month,q); if(value==='past') next.set('status',value);else next.delete('status');setParams(next)}} />
     <RecurrenceLoadNotice kind="event" data={repeats}/>
-    {notice && <SuccessNotice className="mb-4">{notice}</SuccessNotice>}
-    {data.status === 'loading' && <p role="status" className="py-8 text-center text-[var(--color-muted)]">Загружаем мероприятия…</p>}
+    {notice && <SuccessNotice onDismiss={() => setNotice(null)} className="mb-4">{notice}</SuccessNotice>}
     {data.status === 'error' && <div className="planly-error" role="alert"><p>Не удалось загрузить мероприятия.</p><button className="planly-button-secondary mt-3" type="button" onClick={data.refresh}>Повторить</button></div>}
     {(data.status === 'loaded'||repeats.items.length>0) && <>
       <p className="mb-3 text-sm text-[var(--color-muted)]" role="status">Показано {visible.length} из {meetings.length}</p>

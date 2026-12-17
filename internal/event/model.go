@@ -86,6 +86,7 @@ func (schedule Schedule) Dates() (CalendarDate, CalendarDate, bool) {
 
 // Event is a personal calendar interval, without a task completion status.
 type Event struct {
+	ReminderMinutes                    int
 	ID, UserID                         string
 	Title, Description, Location, Link string
 	Schedule                           Schedule

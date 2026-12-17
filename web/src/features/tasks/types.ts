@@ -1,3 +1,5 @@
+import type { TaskColor } from './task-colors'
+
 export interface TimedTaskSchedule {
   type: 'timed'
   at: string
@@ -15,6 +17,7 @@ export interface Task {
   id: string
   title: string
   description: string
+  color?: TaskColor
   schedule: TaskSchedule
   completed: boolean
   completedAt: string | null
@@ -25,12 +28,14 @@ export interface Task {
 export interface CreateTaskInput {
   title: string
   description: string
+  color?: TaskColor
   schedule: TaskSchedule
 }
 
 export interface UpdateTaskInput {
   title?: string
   description?: string
+  color?: TaskColor
   schedule?: TaskSchedule
   completed?: boolean
 }

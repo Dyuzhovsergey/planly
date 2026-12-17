@@ -31,11 +31,12 @@ type eventScheduleRequest struct {
 }
 
 type eventRequest struct {
-	Title       optionalField[string]               `json:"title"`
-	Description optionalField[string]               `json:"description"`
-	Location    optionalField[string]               `json:"location"`
-	Link        optionalField[string]               `json:"link"`
-	Schedule    optionalField[eventScheduleRequest] `json:"schedule"`
+	ReminderMinutes optionalField[int]                  `json:"reminderMinutes"`
+	Title           optionalField[string]               `json:"title"`
+	Description     optionalField[string]               `json:"description"`
+	Location        optionalField[string]               `json:"location"`
+	Link            optionalField[string]               `json:"link"`
+	Schedule        optionalField[eventScheduleRequest] `json:"schedule"`
 }
 
 func eventFieldPointer[T any](field *optionalField[T]) *T {
@@ -49,14 +50,15 @@ func (body eventScheduleRequest) input() event.ScheduleInput {
 }
 
 type eventResponse struct {
-	ID          string                `json:"id"`
-	Title       string                `json:"title"`
-	Description string                `json:"description"`
-	Location    string                `json:"location"`
-	Link        string                `json:"link"`
-	Schedule    eventScheduleResponse `json:"schedule"`
-	CreatedAt   time.Time             `json:"createdAt"`
-	UpdatedAt   time.Time             `json:"updatedAt"`
+	ReminderMinutes int                   `json:"reminderMinutes,omitempty"`
+	ID              string                `json:"id"`
+	Title           string                `json:"title"`
+	Description     string                `json:"description"`
+	Location        string                `json:"location"`
+	Link            string                `json:"link"`
+	Schedule        eventScheduleResponse `json:"schedule"`
+	CreatedAt       time.Time             `json:"createdAt"`
+	UpdatedAt       time.Time             `json:"updatedAt"`
 }
 
 type eventScheduleResponse struct {
@@ -80,7 +82,7 @@ func (handler *eventHandler) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	value := body.value
-	result, err := handler.service.Create(r.Context(), identity.User.ID, event.CreateInput{
+	result, err := handler.service.Create(r.Context(), identity.User.ID, event.CreateInput{ReminderMinutes: value.ReminderMinutes.value,
 		Title: value.Title.value, Description: value.Description.value, Location: value.Location.value, Link: value.Link.value, Schedule: value.Schedule.value.input(),
 	})
 	handler.writeResult(w, http.StatusCreated, result, err)
@@ -106,7 +108,7 @@ func (handler *eventHandler) update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	value := body.value
-	input := event.UpdateInput{Title: eventFieldPointer(&value.Title), Description: eventFieldPointer(&value.Description), Location: eventFieldPointer(&value.Location), Link: eventFieldPointer(&value.Link)}
+	input := event.UpdateInput{ReminderMinutes: eventFieldPointer(&value.ReminderMinutes), Title: eventFieldPointer(&value.Title), Description: eventFieldPointer(&value.Description), Location: eventFieldPointer(&value.Location), Link: eventFieldPointer(&value.Link)}
 	if value.Schedule.set {
 		schedule := value.Schedule.value.input()
 		input.Schedule = &schedule
@@ -182,7 +184,7 @@ func (handler *eventHandler) writeError(w http.ResponseWriter, err error) {
 	writeProblem(w, 500, "internal_error")
 }
 func makeEventResponse(value event.Event) (eventResponse, error) {
-	result := eventResponse{ID: value.ID, Title: value.Title, Description: value.Description, Location: value.Location, Link: value.Link, CreatedAt: value.CreatedAt.UTC(), UpdatedAt: value.UpdatedAt.UTC()}
+	result := eventResponse{ReminderMinutes: value.ReminderMinutes, ID: value.ID, Title: value.Title, Description: value.Description, Location: value.Location, Link: value.Link, CreatedAt: value.CreatedAt.UTC(), UpdatedAt: value.UpdatedAt.UTC()}
 	if start, end, ok := value.Schedule.Times(); ok {
 		result.Schedule = eventScheduleResponse{Type: "timed", Start: start.UTC().Format(time.RFC3339Nano), End: end.UTC().Format(time.RFC3339Nano)}
 	} else if start, end, ok := value.Schedule.Dates(); ok {

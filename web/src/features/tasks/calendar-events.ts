@@ -1,6 +1,7 @@
 import type { EventInput } from '@fullcalendar/react'
 
 import type { Task, TaskSchedule } from './types'
+import { taskColorClass } from './task-colors'
 
 export interface DroppedCalendarEvent {
   allDay: boolean
@@ -17,7 +18,8 @@ export function taskToCalendarEvent(task: Task): EventInput {
     startEditable: !task.completed && !task.recurrence,
     durationEditable: false,
     interactive: true,
-    className: task.completed ? 'planly-event--completed' : 'planly-event--active',
+    className: [task.completed ? 'planly-event--completed' : 'planly-event--active',
+      task.color && task.color !== 'orange' ? `planly-task-tinted-event ${taskColorClass(task.color)}` : ''].filter(Boolean).join(' '),
     extendedProps: { task, recurring:Boolean(task.recurrence) },
   }
 }

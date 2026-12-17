@@ -4,9 +4,12 @@ import { formatRecurringContent } from './view'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Temporal } from 'temporal-polyfill'
 import { ApiError } from '../../shared/api/client'
+import { EventReminderField } from '../events/EventReminderField'
 import { eventDraft, validateEventDraft, type EventDraft } from '../events/event-utils'
 import type { PlanlyEvent } from '../events/types'
 import { taskScheduleInputValue, zonedDateTimeToRFC3339 } from '../tasks/date-time'
+import { TaskColorPicker } from '../tasks/TaskColorPicker'
+import { taskColorOption } from '../tasks/task-colors'
 import type { TaskSchedule } from '../tasks/types'
 import { RepeatPicker } from './RepeatPicker'
 import { recurrenceFailure, ruleDraft, validateRule, ruleSummary } from './rule'
@@ -25,6 +28,9 @@ export function OccurrenceEditor({base,zone,onSave,onReload,onCancel,onBusyChang
  const originalZone=isSeries?(original.recurrence.timeZone??zone):zone
  const [initial]=useState(()=>initialDraft(original,originalZone))
  const [draft,setDraft]=useState(initial)
+ const initialColor=taskColorOption(original.color).value
+ const [color,setColor]=useState(initialColor)
+ const [reminderMinutes,setReminderMinutes]=useState(original.reminderMinutes??0)
  const [rule,setRule]=useState(()=>ruleDraft(originalZone,isSeries?original.recurrence:undefined))
  const [errors,setErrors]=useState<Record<string,string>>({})
  const [error,setError]=useState<string|null>(null)
@@ -50,6 +56,7 @@ export function OccurrenceEditor({base,zone,onSave,onReload,onCancel,onBusyChang
   event.preventDefault();if(busyRef.current||stale)return
   const problems:Record<string,string>={};let content:Content|undefined
   if(original.kind==='event'){
+   if(reminderMinutes<0)problems.reminderMinutes='Укажите интервал от 1 минуты до 365 дней.'
    try {const old= ('id'in original?{...original,location:original.location??'',link:original.link??''}:occurrenceEvent(original)) as PlanlyEvent;const result=validateEventDraft(draft,effectiveZone,old);Object.assign(problems,result.errors);content=result.input}catch{problems['recurrence.timeZone']='Проверьте часовую зону.'}
   }else{
    if(!draft.title.trim()||[...draft.title.trim()].length>200||draft.title.includes('\0'))problems.title='Укажите название от 1 до 200 символов.'
@@ -65,6 +72,8 @@ export function OccurrenceEditor({base,zone,onSave,onReload,onCancel,onBusyChang
   setErrors(problems);setError(null)
   if(!content||Object.keys(problems).length)return
   const patch:Patch={}
+  if(original.kind==='task'&&color!==initialColor)patch.color=color
+  if(original.kind==='event'&&reminderMinutes!==(original.reminderMinutes??0))patch.reminderMinutes=reminderMinutes
   for(const key of ['title','description','location','link'] as const){if(draft[key]!==initial[key])patch[key]=content[key]}
   if(draft.start!==initial.start||draft.end!==initial.end||draft.startDate!==initial.startDate||draft.endDate!==initial.endDate||effectiveZone!==originalZone)patch.schedule=content.schedule
   if(isSeries&&recurrence?.rule&&JSON.stringify(recurrence.rule)!==JSON.stringify(original.recurrence))patch.recurrence=recurrence.rule
@@ -82,10 +91,14 @@ export function OccurrenceEditor({base,zone,onSave,onReload,onCancel,onBusyChang
   {isSeries&&<p className="text-xs leading-5 text-[var(--color-muted)]">Индивидуальные изменения и выполненные снимки сохраняются. Правило, исключающее их даты, будет отклонено.</p>}
   {field('title','Название')}
   <div><label htmlFor="repeat-edit-description" className="mb-1 block text-sm font-medium">Описание</label><textarea id="repeat-edit-description" name="description" className="planly-input w-full" value={draft.description} disabled={busy} rows={3} aria-invalid={Boolean(errors.description)} onChange={e=>setDraft({...draft,description:e.target.value})}/>{errors.description&&<p className="text-sm text-[var(--color-danger)]">{errors.description}</p>}</div>
+  {original.kind==='task'&&<TaskColorPicker value={color} disabled={busy} error={errors.color} onChange={value=>{
+   setColor(value)
+   setErrors(current=>Object.fromEntries(Object.entries(current).filter(([field])=>field!=='color')))
+  }}/>}
   <p className="text-xs text-[var(--color-muted)]">{draft.allDay?'Весь день. Тип расписания серии изменить нельзя.':`Время в зоне ${effectiveZone}. Тип расписания серии изменить нельзя.`}</p>
   {locked&&<p className="text-sm text-[var(--color-muted)]">Для переноса сначала откройте выполненное повторение повторно.</p>}
   <div className="grid min-w-0 gap-4 sm:grid-cols-2">{draft.allDay?<>{field('startDate',original.kind==='task'?'Дата':'Первый день','date')}{original.kind==='event'&&field('endDate','Последний день (включительно)','date')}</>:<>{field('start',original.kind==='task'?'Дата и время':'Начало','datetime-local')}{original.kind==='event'&&field('end','Окончание','datetime-local')}</>}</div>
-  {original.kind==='event'&&<>{field('location','Место')}{field('link','Ссылка','url')}</>}
+  {original.kind==='event'&&<><EventReminderField initialMinutes={original.reminderMinutes??0} disabled={busy} error={errors.reminderMinutes} onChange={setReminderMinutes}/>{field('location','Место')}{field('link','Ссылка','url')}</>}
   {isSeries&&<RepeatPicker value={rule} onChange={setRule} timed={!draft.allDay} anchor={draft.allDay?draft.startDate:draft.start} errors={errors} disabled={busy}/>}
   {error&&<p className="planly-error" role="alert">{error}</p>}
   {stale&&<button type="button" className="planly-button-secondary" disabled={busy} onClick={()=>void reload()}>Обновить данные, сохранив черновик</button>}

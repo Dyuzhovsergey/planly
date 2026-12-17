@@ -7,12 +7,14 @@ import (
 
 // CreateParams contains validated event fields; the trusted owner is supplied separately.
 type CreateParams struct {
+	ReminderMinutes                    int
 	Title, Description, Location, Link string
 	Schedule                           Schedule
 }
 
 // UpdateParams contains validated changes. Nil fields preserve their stored values.
 type UpdateParams struct {
+	ReminderMinutes                    *int
 	Title, Description, Location, Link *string
 	Schedule                           *Schedule
 }

@@ -3,6 +3,7 @@ export type EventSchedule =
   | { type: 'allDay'; startDate: string; endDate: string }
 
 export interface EventInput {
+  reminderMinutes?: number
   title: string
   description: string
   location: string

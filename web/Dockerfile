@@ -15,7 +15,8 @@ RUN npm run build
 
 FROM nginxinc/nginx-unprivileged:1.29.5-alpine AS runtime
 
-COPY nginx.conf /etc/nginx/conf.d/default.conf
+# Release archives can be unpacked with umask 077. Nginx runs as UID 101.
+COPY --chmod=0644 nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build --chown=101:101 /app/dist /usr/share/nginx/html
 
 USER 101:101

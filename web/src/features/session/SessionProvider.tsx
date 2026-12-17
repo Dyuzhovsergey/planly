@@ -7,10 +7,10 @@ import {
 } from 'react'
 
 import { ApiError } from '../../shared/api/client'
-import { getCurrentUser, loginUser, logoutUser, registerUser, updateCurrentUser, updateAvatar } from './api'
+import { getCurrentUser, loginUser, logoutUser, verifyRegistration, updateCurrentUser, updateAvatar } from './api'
 import { SessionContext } from './session-context'
 import type { ProfileUpdate } from '../settings/profile'
-import type { LoginCredentials, RegistrationInput, SessionState } from './types'
+import type { LoginCredentials, RegistrationProof, SessionState } from './types'
 
 interface SessionProviderProps {
   children: ReactNode
@@ -52,8 +52,8 @@ export function SessionProvider({ children }: SessionProviderProps) {
     setState({ status: 'authenticated', user, csrfToken })
   }, [])
 
-  const register = useCallback(async (input: RegistrationInput) => {
-    const { user, csrfToken } = await registerUser(input)
+  const register = useCallback(async (input: RegistrationProof) => {
+    const { user, csrfToken } = await verifyRegistration(input)
     setState({ status: 'authenticated', user, csrfToken })
   }, [])
 

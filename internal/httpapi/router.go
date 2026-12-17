@@ -15,6 +15,7 @@ type ReadinessChecker interface {
 
 // Dependencies contains explicitly assembled HTTP-layer dependencies.
 type Dependencies struct {
+	Push       PushRegistrations
 	OAuth      *oauth.Service
 	Recurrence RecurrenceService
 	Avatars    AvatarService
@@ -35,6 +36,12 @@ func NewRouter(dependencies Dependencies) http.Handler {
 
 	if dependencies.Auth != nil {
 		auth := newAuthHandler(dependencies.Auth, dependencies.AuthConfig)
+		if dependencies.Push != nil {
+			push := pushHandler{registrations: dependencies.Push}
+			for _, pattern := range []string{"PUT /api/v1/me/push-device", "DELETE /api/v1/me/push-device"} {
+				router.Handle(pattern, auth.requireOrigin(auth.requireSession(auth.requireCSRF(http.HandlerFunc(push.device)))))
+			}
+		}
 		if dependencies.OAuth != nil {
 			h := &oauthHandler{dependencies.OAuth}
 			router.HandleFunc("POST /oauth/token", h.token)
@@ -47,7 +54,9 @@ func NewRouter(dependencies Dependencies) http.Handler {
 				router.Handle(route, auth.requireOrigin(auth.requireSession(auth.requireCSRF(http.HandlerFunc(h.browser)))))
 			}
 		}
-		router.HandleFunc("POST /api/v1/auth/register", auth.register)
+		for _, step := range []string{"start", "resend", "verify"} {
+			router.Handle("POST /api/v1/auth/register/"+step, auth.requireOrigin(http.HandlerFunc(auth.register)))
+		}
 		router.HandleFunc("POST /api/v1/auth/login", auth.login)
 		router.HandleFunc("POST /api/v1/auth/logout", auth.logout)
 		router.Handle("GET /api/v1/me", auth.requireSession(http.HandlerFunc(auth.me)))
@@ -67,6 +76,7 @@ func NewRouter(dependencies Dependencies) http.Handler {
 				router.Handle("GET "+prefix+"/{id}/occurrences/{date}", auth.requireSession(http.HandlerFunc(h.noQuery(h.getOccurrence))))
 				router.Handle("PATCH "+prefix+"/{id}/occurrences/{date}", auth.requireOrigin(auth.requireSession(auth.requireCSRF(http.HandlerFunc(h.noQuery(h.updateOccurrence))))))
 				router.Handle("DELETE "+prefix+"/{id}/occurrences/{date}", auth.requireOrigin(auth.requireSession(auth.requireCSRF(http.HandlerFunc(h.noQuery(h.deleteOccurrence))))))
+				router.Handle("DELETE "+prefix+"/{id}/occurrences/{date}/following", auth.requireOrigin(auth.requireSession(auth.requireCSRF(http.HandlerFunc(h.noQuery(h.deleteFollowing))))))
 			}
 		}
 		if dependencies.Avatars != nil {

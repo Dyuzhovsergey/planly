@@ -29,6 +29,60 @@ function page(url = '/events?month=2026-10', auth = vi.fn()) { render(<MemoryRou
 async function openExisting() { fireEvent.click(await screen.findByRole('button', { name: /Встреча с командой/ })); return screen.findByRole('dialog', { name: 'Мероприятие' }) }
 
 describe('EventListPage', () => {
+  it.each(['POST', 'PATCH'])('opens the Android editor without focusing an input and saves from the header (%s)', async (method) => {
+    vi.stubGlobal('Capacitor', { getPlatform: () => 'android' })
+    page()
+    if (method === 'POST') {
+      await screen.findByRole('button', { name: /Встреча с командой/ })
+      fireEvent.click(screen.getByRole('button', { name: 'Добавить мероприятие' }))
+    } else {
+      await openExisting()
+      fireEvent.click(await screen.findByRole('button', { name: 'Изменить' }))
+    }
+    const dialog = screen.getByRole('dialog', { name: method === 'POST' ? 'Новое мероприятие' : 'Изменить мероприятие' })
+    expect(dialog).toHaveFocus()
+    fireEvent.change(within(dialog).getByLabelText('Название'), { target: { value: 'Мобильная встреча' } })
+    fireEvent.change(within(dialog).getByLabelText('Место'), { target: { value: 'Офис' } })
+    const save = within(dialog).getByRole('button', { name: 'Сохранить' })
+    expect(save.closest('form')).toBeNull()
+    fireEvent.click(save)
+    await screen.findByText(/Мероприятие «Мобильная встреча» сохранено/)
+    const call = fetchMock.mock.calls.find(([, init]) => init?.method === method)!
+    expect(JSON.parse(call[1].body)).toMatchObject({ title: 'Мобильная встреча', location: 'Офис' })
+  })
+
+  it('saves a custom notification interval and can turn it off on edit', async () => {
+    page()
+    await screen.findByRole('button', { name: /Встреча с командой/ })
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить мероприятие' }))
+    fireEvent.change(screen.getByLabelText('Название'), { target: { value: 'Напоминание' } })
+    fireEvent.click(screen.getByLabelText('Весь день'))
+    fireEvent.click(screen.getByRole('button', { name: 'Начало' }))
+    changeField(screen.getByRole('group', { name: 'Начало' }), { target: { value: '2026-10-25' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Окончание' }))
+    changeField(screen.getByRole('group', { name: 'Окончание' }), { target: { value: '2026-10-25' } })
+    const reminder = screen.getByRole('combobox', { name: 'Уведомление' })
+    fireEvent.click(reminder)
+    fireEvent.click(screen.getByRole('option', { name: 'Другое…' }))
+    fireEvent.change(screen.getByLabelText('За сколько'), { target: { value: '2' } })
+    fireEvent.click(screen.getByRole('combobox', { name: 'Единица времени' }))
+    fireEvent.click(screen.getByRole('option', { name: 'Часы' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Создать мероприятие' }))
+    await screen.findByText(/Мероприятие «Напоминание» сохранено/)
+    const post = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')!
+    expect(JSON.parse(post[1].body).reminderMinutes).toBe(120)
+
+    const item = await screen.findByRole('button', { name: /Напоминание/ })
+    fireEvent.click(item)
+    fireEvent.click(await screen.findByRole('button', { name: 'Изменить' }))
+    fireEvent.click(screen.getByRole('combobox', { name: 'Уведомление' }))
+    fireEvent.click(screen.getByRole('option', { name: 'Без уведомления' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Сохранить' }))
+    await waitFor(() => expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'PATCH')).toBe(true))
+    const patch = fetchMock.mock.calls.find(([, init]) => init?.method === 'PATCH')!
+    expect(JSON.parse(patch[1].body)).toEqual({ reminderMinutes: 0 })
+  })
+
   it('loads a month, searches locally, clears with focus and restores history', async () => {
     page('/events?month=2026-10&source=link')
     await screen.findByRole('button', { name: /Встреча с командой/ })
@@ -51,8 +105,11 @@ describe('EventListPage', () => {
     expect(screen.getByLabelText('Название')).toHaveFocus()
     fireEvent.change(screen.getByLabelText('Название'), { target: { value: 'Поездка' } })
     fireEvent.click(screen.getByLabelText('Весь день'))
-    changeField(screen.getByLabelText('Первый день'), { target: { value: '2026-10-25' } })
-    changeField(screen.getByLabelText('Последний день (включительно)'), { target: { value: '2026-10-26' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Начало' }))
+    changeField(screen.getByRole('group', { name: 'Начало' }), { target: { value: '2026-10-25' } })
+    expect(screen.queryByLabelText('Точное время')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Окончание' }))
+    changeField(screen.getByRole('group', { name: 'Окончание' }), { target: { value: '2026-10-26' } })
     fireEvent.click(screen.getByRole('button', { name: 'Создать мероприятие' }))
     await screen.findByText(/Мероприятие «Поездка» сохранено/)
     await waitFor(() => expect(button).toHaveFocus())
@@ -60,6 +117,34 @@ describe('EventListPage', () => {
     expect(JSON.parse(call[1].body)).toMatchObject({ title: 'Поездка', schedule: { type: 'allDay', startDate: '2026-10-25', endDate: '2026-10-27' } })
     expect(JSON.parse(call[1].body)).not.toHaveProperty('userId')
     expect(new Headers(call[1].headers).get('X-CSRF-Token')).toBe('csrf')
+  })
+  it('opens one date and time editor at a time and shows changes on the collapsed row', async () => {
+    page()
+    await screen.findByRole('button', { name: /Встреча с командой/ })
+    fireEvent.click(screen.getByRole('button', { name: 'Добавить мероприятие' }))
+    const start = screen.getByRole('button', { name: 'Начало' })
+    const end = screen.getByRole('button', { name: 'Окончание' })
+    expect(start).toHaveAttribute('aria-expanded', 'false')
+    expect(end).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByLabelText('Точное время')).not.toBeInTheDocument()
+
+    fireEvent.click(start)
+    changeField(screen.getByRole('group', { name: 'Начало' }), { target: { value: '2026-10-25T18:30' } })
+    fireEvent.click(end)
+    expect(start).toHaveAttribute('aria-expanded', 'false')
+    expect(start).toHaveTextContent('18:30')
+    changeField(screen.getByRole('group', { name: 'Окончание' }), { target: { value: '2026-10-25T19:30' } })
+    fireEvent.keyDown(screen.getByLabelText('Точное время'), { key: 'Escape' })
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(end).toHaveFocus()
+    expect(end).toHaveAttribute('aria-expanded', 'false')
+    expect(end).toHaveTextContent('19:30')
+
+    fireEvent.change(screen.getByLabelText('Название'), { target: { value: 'Вечерняя встреча' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Создать мероприятие' }))
+    await screen.findByText(/Мероприятие «Вечерняя встреча» сохранено/)
+    const call = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')!
+    expect(JSON.parse(call[1].body).schedule).toEqual({ type: 'timed', start: '2026-10-25T15:30:00Z', end: '2026-10-25T16:30:00Z' })
   })
   it('reads details, patches changed fields and confirms deletion', async () => {
     page(); const dialog = await openExisting()

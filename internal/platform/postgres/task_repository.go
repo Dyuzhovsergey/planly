@@ -8,13 +8,21 @@ import (
 
 	"github.com/Dyuzhovsergey/planly/internal/task"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+// taskDB allows the same Task repository to run inside an explicitly owned transaction.
+type taskDB interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+}
+
 // TaskRepository persists Planly tasks in PostgreSQL.
 type TaskRepository struct {
-	pool *pgxpool.Pool
+	pool taskDB
 }
 
 // NewTaskRepository creates a PostgreSQL task repository.
@@ -34,11 +42,11 @@ func (repository *TaskRepository) Create(
 	}
 
 	result, err := scanTask(repository.pool.QueryRow(ctx, `
-		INSERT INTO tasks (user_id, title, description, scheduled_at, scheduled_date)
-		VALUES ($1, $2, $3, $4, $5)
+		INSERT INTO tasks (user_id, title, description, scheduled_at, scheduled_date, color)
+		VALUES ($1, $2, $3, $4, $5, $6)
 		RETURNING id, user_id, title, description, scheduled_at, scheduled_date,
-			completed_at, created_at, updated_at
-	`, userID, params.Title, params.Description, scheduledAt, scheduledDate))
+			completed_at, created_at, updated_at, color
+	`, userID, params.Title, params.Description, scheduledAt, scheduledDate, params.Color))
 	if err != nil {
 		return task.Task{}, fmt.Errorf("insert task: %w", err)
 	}
@@ -49,7 +57,7 @@ func (repository *TaskRepository) Create(
 func (repository *TaskRepository) FindByID(ctx context.Context, userID, taskID string) (task.Task, error) {
 	result, err := scanTask(repository.pool.QueryRow(ctx, `
 		SELECT id, user_id, title, description, scheduled_at, scheduled_date,
-			completed_at, created_at, updated_at
+			completed_at, created_at, updated_at, color
 		FROM tasks
 		WHERE user_id = $1 AND id = $2
 	`, userID, taskID))
@@ -84,6 +92,7 @@ func (repository *TaskRepository) Update(
 			description = CASE WHEN $5::boolean THEN $6::text ELSE description END,
 			scheduled_at = CASE WHEN $7::boolean THEN $8::timestamptz ELSE scheduled_at END,
 			scheduled_date = CASE WHEN $7::boolean THEN $9::date ELSE scheduled_date END,
+			color = COALESCE($12::text, color),
 			completed_at = CASE
 				WHEN NOT $10::boolean THEN completed_at
 				WHEN $11::boolean THEN COALESCE(completed_at, now())
@@ -91,18 +100,20 @@ func (repository *TaskRepository) Update(
 			END,
 			updated_at = CASE
 				WHEN $3::boolean OR $5::boolean OR $7::boolean
+					OR ($12::text IS NOT NULL AND color IS DISTINCT FROM $12::text)
 					OR ($10::boolean AND ((completed_at IS NOT NULL) IS DISTINCT FROM $11::boolean))
 				THEN now()
 				ELSE updated_at
 			END
 		WHERE user_id = $1 AND id = $2
 		RETURNING id, user_id, title, description, scheduled_at, scheduled_date,
-			completed_at, created_at, updated_at
+			completed_at, created_at, updated_at, color
 	`, userID, taskID,
 		params.Title != nil, optionalStringValue(params.Title),
 		params.Description != nil, optionalStringValue(params.Description),
 		params.Schedule != nil, scheduledAt, scheduledDate,
 		params.Completed != nil, optionalBoolValue(params.Completed),
+		optionalStringValue(params.Color),
 	))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return task.Task{}, task.ErrNotFound
@@ -145,7 +156,7 @@ func (repository *TaskRepository) ListByRange(
 
 	rows, err := repository.pool.Query(ctx, `
 		SELECT id, user_id, title, description, scheduled_at, scheduled_date,
-			completed_at, created_at, updated_at
+			completed_at, created_at, updated_at, color
 		FROM tasks
 		WHERE user_id = $1
 			AND (
@@ -197,6 +208,7 @@ func scanTask(row rowScanner) (task.Task, error) {
 		&completedAt,
 		&result.CreatedAt,
 		&result.UpdatedAt,
+		&result.Color,
 	)
 	if err != nil {
 		return task.Task{}, err

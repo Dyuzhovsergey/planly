@@ -57,6 +57,10 @@ services:
       DATABASE_URL: "postgres://planly:${PLANLY_POSTGRES_PASSWORD:?Run sh scripts/init-server-env.sh first}@postgres:5432/planly?sslmode=disable"
       APP_ORIGIN: ${PLANLY_APP_ORIGIN:?Set PLANLY_APP_ORIGIN in .env.server}
       COOKIE_SECURE: ${PLANLY_COOKIE_SECURE:?Set PLANLY_COOKIE_SECURE in .env.server}
+      PLANLY_YANDEX_EMAIL: ${PLANLY_YANDEX_EMAIL:-}
+      PLANLY_YANDEX_APP_PASSWORD: ${PLANLY_YANDEX_APP_PASSWORD:-}
+      # Only the host Caddy proxy can reach this loopback-published web container.
+      PLANLY_BEHIND_CADDY: "true"
       # Optional: add --env-file .env.alice after --env-file .env.server.
       ALICE_CLIENT_ID: ${ALICE_CLIENT_ID:-}
       ALICE_CLIENT_SECRET_SHA256: ${ALICE_CLIENT_SECRET_SHA256:-}

@@ -135,3 +135,49 @@ export function MenuIcon({ className = 'size-5' }: IconProps) {
 export function FilterIcon({ className = 'size-5' }: IconProps) {
   return <svg {...common} className={className}><path d="M4 5h16l-6 7v6l-4 2v-8Z" /></svg>
 }
+
+// Navigation uses distinct silhouettes even when the labels are hidden on Android.
+export function CalendarNavIcon({ className = 'size-5' }: IconProps) {
+  return (
+    <svg {...common} className={className}>
+      <rect x="3" y="4.5" width="18" height="16.5" rx="3" />
+      <path d="M7.5 2.5v4M16.5 2.5v4M3 9.5h18M7.7 13h.1m4.2 0h.1m4.2 0h.1M7.7 17h.1m4.2 0h.1m4.2 0h.1" />
+    </svg>
+  )
+}
+
+export function TasksNavIcon({ className = 'size-5' }: IconProps) {
+  return (
+    <svg {...common} className={className}>
+      <path d="m2.5 6 1.7 1.7L7.5 4M11 6h10M2.5 12l1.7 1.7 3.3-3.7M11 12h10M2.5 18l1.7 1.7L7.5 16M11 18h10" />
+    </svg>
+  )
+}
+
+export function NotesNavIcon({ className = 'size-5' }: IconProps) {
+  return (
+    <svg {...common} className={className}>
+      <path d="M13 3H5.5A2.5 2.5 0 0 0 3 5.5v13A2.5 2.5 0 0 0 5.5 21h13a2.5 2.5 0 0 0 2.5-2.5V12M7 8h3M7 12h1" />
+      <path d="m11 16 1-4L20 4a1.8 1.8 0 0 1 2.5 2.5l-8 8L11 16ZM18 6l2.5 2.5" />
+    </svg>
+  )
+}
+
+export function EventsNavIcon({ className = 'size-5' }: IconProps) {
+  return (
+    <svg {...common} className={className}>
+      <path d="M4 5h16a2 2 0 0 1 2 2v3a2 2 0 0 0 0 4v3a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-3a2 2 0 0 0 0-4V7a2 2 0 0 1 2-2Z" />
+      <path d="M16.5 5.3v2m0 3.6v2.2m0 3.6v2" strokeWidth="1.5" />
+      <path d="m9.5 8.1 1.22 2.48 2.76.4-2 1.95.47 2.75-2.45-1.3-2.45 1.3.47-2.75-2-1.95 2.76-.4Z" strokeWidth="0.8" fill="currentColor" />
+    </svg>
+  )
+}
+
+export function BirthdaysNavIcon({ className = 'size-5' }: IconProps) {
+  return (
+    <svg {...common} className={className}>
+      <path d="M2 21h20M3.5 21v-9A2 2 0 0 1 5.5 10h13a2 2 0 0 1 2 2v9M3.5 14.5q2.1 3.6 4.25 0 2.1-3.6 4.25 0 2.1 3.6 4.25 0 2.1-3.6 4.25 0M7 10V7m5 3V7m5 3V7" />
+      <path d="m7 4 .45-1.5M12 4l.45-1.5M17 4l.45-1.5" />
+    </svg>
+  )
+}

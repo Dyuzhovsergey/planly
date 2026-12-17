@@ -10,6 +10,9 @@ import (
 )
 
 type fakeRepository struct {
+	RegistrationStore
+	pending            PendingRegistration
+	code               string
 	profile            ProfileUpdate
 	user               User
 	session            Session
@@ -30,7 +33,22 @@ type fakeRepository struct {
 	foundUsername      string
 }
 
-func (repository *fakeRepository) CreateUserAndSession(_ context.Context, params CreateUserParams, session Session) (User, error) {
+func (r *fakeRepository) SendCode(_ context.Context, _ string, code string) error {
+	r.code = code
+	return nil
+}
+func (*fakeRepository) ReserveSend(context.Context, string, string, []byte, time.Time, time.Duration) error {
+	return nil
+}
+func (r *fakeRepository) SavePending(_ context.Context, p PendingRegistration) error {
+	r.pending = p
+	return nil
+}
+func (repository *fakeRepository) CompleteRegistration(_ context.Context, digest, mac []byte, session Session) (User, error) {
+	if !bytes.Equal(repository.pending.TokenHash, digest) || !bytes.Equal(repository.pending.CodeMAC, mac) {
+		return User{}, ErrCodeInvalid
+	}
+	params := repository.pending.CreateUserParams
 	if repository.createUserErr != nil {
 		return User{}, repository.createUserErr
 	}
@@ -90,14 +108,22 @@ func TestRegisterNormalizesEmailAndCreatesSession(t *testing.T) {
 	repository := &fakeRepository{user: User{ID: "user-id", CreatedAt: now, UpdatedAt: now}}
 	service := newTestService(t, repository, now)
 
-	result, err := service.Register(context.Background(), RegisterInput{
+	service.mail = repository
+	challenge, err := service.StartRegistration(context.Background(), RegisterInput{
 		Username: "  Sergey.Planly  ",
 		Email:    "  USER@Example.COM ",
 		Password: "correct horse battery staple",
 		TimeZone: "Europe/Moscow",
-	})
+	}, "127.0.0.1")
 	if err != nil {
 		t.Fatalf("Register() error = %v", err)
+	}
+	if repository.session.TokenHash != nil || !sixDigits.MatchString(repository.code) || challenge.ResendAfter != 60 || challenge.ExpiresIn != 600 {
+		t.Fatal("unexpected pending registration")
+	}
+	result, err := service.VerifyRegistration(context.Background(), challenge.Token, repository.code)
+	if err != nil {
+		t.Fatal(err)
 	}
 	if result.User.Email != "user@example.com" {
 		t.Errorf("email = %q, want normalized email", result.User.Email)
@@ -125,12 +151,12 @@ func TestRegisterNormalizesEmailAndCreatesSession(t *testing.T) {
 func TestRegisterValidatesInput(t *testing.T) {
 	service := newTestService(t, &fakeRepository{}, time.Now())
 
-	_, err := service.Register(context.Background(), RegisterInput{
+	_, err := service.StartRegistration(context.Background(), RegisterInput{
 		Username: "_bad_",
 		Email:    "invalid",
 		Password: "short",
 		TimeZone: "Mars/Olympus",
-	})
+	}, "127.0.0.1")
 	var validationErr *ValidationError
 	if !errors.As(err, &validationErr) {
 		t.Fatalf("Register() error = %v, want ValidationError", err)

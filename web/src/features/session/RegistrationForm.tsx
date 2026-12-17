@@ -2,10 +2,12 @@ import { type FormEvent, useEffect, useRef, useState } from 'react'
 
 import { ApiError } from '../../shared/api/client'
 import { browserTimeZoneAdapter } from './time-zone'
-import type { RegistrationInput } from './types'
+import type { RegistrationChallenge, RegistrationProof } from './types'
+import { startRegistration } from './api'
+import { VerificationForm } from './VerificationForm'
 
 interface RegistrationFormProps {
-  onRegister: (input: RegistrationInput) => Promise<void>
+  onRegister: (input: RegistrationProof) => Promise<void>
 }
 
 interface FieldErrors {
@@ -15,6 +17,7 @@ interface FieldErrors {
 }
 
 export function RegistrationForm({ onRegister }: RegistrationFormProps) {
+  const [challenge, setChallenge] = useState<RegistrationChallenge | null>(null)
   const [username, setUsername] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -52,12 +55,15 @@ export function RegistrationForm({ onRegister }: RegistrationFormProps) {
     setFieldToFocus(null)
 
     try {
-      await onRegister({
+      const pending = await startRegistration({
         username,
         email,
         password,
         timeZone: browserTimeZoneAdapter.getCurrentTimeZone(),
       })
+      setChallenge(pending)
+      setPassword('')
+      setShowPassword(false)
     } catch (error: unknown) {
       if (
         error instanceof ApiError &&
@@ -93,6 +99,12 @@ export function RegistrationForm({ onRegister }: RegistrationFormProps) {
             'Не удалось определить параметры устройства. Повторите попытку.',
           )
         }
+      } else if (error instanceof ApiError && error.status === 429) {
+        setFormError('Слишком много запросов. Подождите минуту и попробуйте снова. Если лимит исчерпан, попробуйте позже.')
+      } else if (error instanceof ApiError && error.status === 503) {
+        setFormError('Не удалось отправить письмо. Проверьте адрес или попробуйте позже.')
+      } else if (error instanceof ApiError && error.status === 404) {
+        setFormError('Сервер пока не поддерживает подтверждение почты. Попробуйте позже.')
       } else {
         setFormError(
           'Не удалось создать аккаунт. Проверьте соединение и повторите попытку.',
@@ -103,7 +115,23 @@ export function RegistrationForm({ onRegister }: RegistrationFormProps) {
     }
   }
 
+  if (challenge) {
+    return (
+      <VerificationForm
+        initial={challenge}
+        email={email.trim()}
+        onVerify={onRegister}
+        onEdit={() => {
+          setChallenge(null)
+          setFieldToFocus('email')
+        }}
+      />
+    )
+  }
+
   return (
+    <>
+    <h1 className="mt-6 text-3xl font-semibold text-[var(--color-ink)]">Создайте аккаунт</h1>
     <form
       className="mt-6 space-y-5"
       noValidate
@@ -166,9 +194,12 @@ export function RegistrationForm({ onRegister }: RegistrationFormProps) {
           disabled={isSubmitting}
           value={email}
           aria-invalid={Boolean(fieldErrors.email)}
-          aria-describedby={fieldErrors.email ? 'registration-email-error' : undefined}
+          aria-describedby={fieldErrors.email ? 'registration-email-error' : 'registration-email-help'}
           onChange={(event) => setEmail(event.target.value)}
         />
+        <p id="registration-email-help" className="mt-2 text-sm text-[var(--color-muted)]">
+          На этот адрес придёт код подтверждения.
+        </p>
         {fieldErrors.email && (
           <p
             className="mt-2 text-sm text-[var(--color-danger)]"
@@ -241,8 +272,9 @@ export function RegistrationForm({ onRegister }: RegistrationFormProps) {
         type="submit"
         disabled={isSubmitting}
       >
-        {isSubmitting ? 'Создаём аккаунт…' : 'Создать аккаунт'}
+        {isSubmitting ? 'Отправляем код…' : 'Создать аккаунт'}
       </button>
     </form>
+    </>
   )
 }

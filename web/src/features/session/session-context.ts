@@ -1,12 +1,12 @@
 import { createContext, useContext } from 'react'
 
-import type { AuthEnvelope, LoginCredentials, RegistrationInput, SessionState } from './types'
+import type { AuthEnvelope, LoginCredentials, RegistrationProof, SessionState } from './types'
 
 export interface SessionContextValue {
   state: SessionState
   retry: () => void
   login: (credentials: LoginCredentials) => Promise<void>
-  register: (input: RegistrationInput) => Promise<void>
+  register: (input: RegistrationProof) => Promise<void>
   logout: () => Promise<void>
   saveAvatar: (change: import('../settings/avatar').AvatarChange) => Promise<AuthEnvelope>
   saveSettings: (changes: import('../settings/profile').ProfileUpdate) => Promise<AuthEnvelope>

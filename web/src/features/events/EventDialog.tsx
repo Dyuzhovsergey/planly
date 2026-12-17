@@ -1,13 +1,15 @@
-import { DateTimeField } from '../../shared/ui/DateTimeField'
 import { createSeries } from '../recurrence/api'
 import { RepeatPicker } from '../recurrence/RepeatPicker'
 import { ruleDraft, validateRule } from '../recurrence/rule'
 import type { Series } from '../recurrence/types'
 import { useCalendarPreferences } from '../../shared/calendar/preferences'
-import { useEffect, useRef, useState, type FormEvent, type RefObject } from 'react'
+import { useEffect, useId, useRef, useState, type FormEvent, type RefObject } from 'react'
+import { isAndroidApp } from '../../shared/android'
 import { ApiError } from '../../shared/api/client'
 import { Modal } from '../../shared/ui/Modal'
 import { deleteEvent, getEvent, saveEvent } from './api'
+import { EventScheduleFields } from './EventScheduleFields'
+import { EventReminderField, maxReminderMinutes } from './EventReminderField'
 import { eventChanges, eventDraft, formatEventSchedule, validateEventDraft, type EventDraft, type EventErrors } from './event-utils'
 import type { PlanlyEvent } from './types'
 
@@ -26,6 +28,7 @@ export function EventDialog({ event, initialDate, timeZone, csrfToken, fallbackF
   const [ruleErrors,setRuleErrors]=useState<Record<string,string>>({})
   const [mode, setMode] = useState<'details' | 'edit' | 'delete'>(event ? 'details' : 'edit')
   const [confirmed, setConfirmed] = useState(event)
+  const [reminderMinutes, setReminderMinutes] = useState(event?.reminderMinutes ?? 0)
   const [draft, setDraft] = useState(() => eventDraft(timeZone, event, initialDate))
   const [busy, setBusy] = useState(false)
   const busyRef = useRef(false)
@@ -34,13 +37,14 @@ export function EventDialog({ event, initialDate, timeZone, csrfToken, fallbackF
   const [loaded, setLoaded] = useState(!event)
   const [readAttempt, setReadAttempt] = useState(0)
   const form = useRef<HTMLFormElement>(null)
+  const formID = useId()
   const eventID = event?.id
   useEffect(() => {
     if (!eventID) return
     const controller = new AbortController()
     void getEvent(eventID, controller.signal).then((value) => {
       if (controller.signal.aborted) return
-      setConfirmed(value); setDraft(eventDraft(timeZone, value)); setLoaded(true); setError(null)
+      setConfirmed(value); setReminderMinutes(value.reminderMinutes ?? 0); setDraft(eventDraft(timeZone, value)); setLoaded(true); setError(null)
     }).catch((caught: unknown) => {
       if (controller.signal.aborted) return
       if (caught instanceof ApiError && caught.status === 401) { onAuthenticationRequired(); return }
@@ -76,15 +80,20 @@ export function EventDialog({ event, initialDate, timeZone, csrfToken, fallbackF
     if (busyRef.current) return
     setError(null);setRuleErrors({})
     const result = validateEventDraft(draft, repeating ? rule.zone.trim() : timeZone, confirmed)
+    if (reminderMinutes < 0 || reminderMinutes > maxReminderMinutes) {
+      result.errors.reminderMinutes = 'Укажите интервал от 1 минуты до 365 дней.'
+    }
     setErrors(result.errors)
-    if (!result.input) return
-    const input = confirmed ? eventChanges(confirmed, result.input) : result.input
+    if (!result.input || result.errors.reminderMinutes) return
+    const input = confirmed
+      ? eventChanges(confirmed, { ...result.input, reminderMinutes })
+      : reminderMinutes ? { ...result.input, reminderMinutes } : result.input
     if (!Object.keys(input).length) { onClose(); return }
     const recurrence = repeating ? validateRule(rule,result.input.schedule) : null
     if(recurrence&&!recurrence.rule){setRuleErrors(recurrence.errors);return}
     busyRef.current = true; setBusy(true)
     try {
-      if(repeating&&recurrence?.rule){const value=await createSeries('event',{...result.input,recurrence:recurrence.rule},csrfToken);onSeriesCreated?.(value)}
+      if(repeating&&recurrence?.rule){const value=await createSeries('event',{...result.input,...(reminderMinutes ? {reminderMinutes} : {}),recurrence:recurrence.rule},csrfToken);onSeriesCreated?.(value)}
       else onSaved(await saveEvent(input, csrfToken, confirmed?.id))
     }
     catch (caught: unknown) { failure(caught); if(repeating&&(!(caught instanceof ApiError)||caught.status>=500))setError('Не удалось подтвердить создание серии. Черновик сохранён. Проверьте календарь перед повторной отправкой, чтобы не создать дубль.') }
@@ -98,23 +107,23 @@ export function EventDialog({ event, initialDate, timeZone, csrfToken, fallbackF
     finally { busyRef.current = false; setBusy(false) }
   }
   function update<K extends keyof EventDraft>(key: K, value: EventDraft[K]) { setDraft((current) => ({ ...current, [key]: value })) }
-  function field(name: Exclude<keyof EventDraft, 'allDay'>, label: string, type = 'text', maxLength?: number) {
+  function field(name: 'title' | 'location' | 'link', label: string, type = 'text') {
     return <div className="min-w-0">
       <label className="mb-1 block text-sm font-medium" htmlFor={`event-${name}`}>{label}</label>
-      {type === 'date' || type === 'datetime-local' ? <DateTimeField
-        id={`event-${name}`} name={name} label={label} timed={type === 'datetime-local'}
-        timeZone={repeating ? rule.zone.trim() : timeZone} value={draft[name]} disabled={busy}
-        invalid={Boolean(errors[name])} describedBy={errors[name] ? `event-error-${name}` : undefined}
-        onChange={value => update(name, value)}
-      /> : <input className="planly-input w-full min-w-0" id={`event-${name}`} name={name} type={type} value={draft[name]} maxLength={maxLength}
+      <input className="planly-input w-full min-w-0" id={`event-${name}`} name={name} type={type} value={draft[name]}
         data-autofocus={name === 'title' ? true : undefined} disabled={busy}
         aria-invalid={Boolean(errors[name])} aria-describedby={errors[name] ? `event-error-${name}` : undefined}
-        onChange={(e) => update(name, e.target.value)} />}
+        onChange={(e) => update(name, e.target.value)} />
       {errors[name] && <p className="mt-1 text-sm text-[var(--color-danger)]" id={`event-error-${name}`}>{errors[name]}</p>}
     </div>
   }
   const title = mode === 'delete' ? 'Удалить мероприятие?' : mode === 'details' ? 'Мероприятие' : confirmed ? 'Изменить мероприятие' : 'Новое мероприятие'
-  return <Modal title={title} busy={busy} focusKey={`${mode}-${loaded}`} role={mode === 'delete' ? 'alertdialog' : 'dialog'} fallbackFocusRef={fallbackFocusRef} onClose={() => { if (!busyRef.current) onClose() }}>
+  const androidEditor = mode === 'edit' && isAndroidApp()
+  const saveButton = <button type="submit" form={formID} className={`planly-button-primary ${androidEditor ? 'min-h-12 shrink-0' : ''}`} disabled={busy}>
+    {busy ? 'Сохраняем…' : androidEditor || confirmed ? 'Сохранить' : repeating ? 'Создать серию мероприятий' : 'Создать мероприятие'}
+  </button>
+  return <Modal variant={androidEditor ? 'editor' : undefined} headerAction={androidEditor && loaded ? saveButton : undefined}
+    title={title} busy={busy} focusKey={`${mode}-${loaded}`} role={mode === 'delete' ? 'alertdialog' : 'dialog'} fallbackFocusRef={fallbackFocusRef} onClose={() => { if (!busyRef.current) onClose() }}>
     {error && <p className="planly-error mb-4" role="alert">{error}</p>}
     {!loaded ? <div role="status">
       {!error && <p className="text-sm text-[var(--color-muted)]">Загружаем мероприятие…</p>}
@@ -136,15 +145,24 @@ export function EventDialog({ event, initialDate, timeZone, csrfToken, fallbackF
         <button data-autofocus type="button" className="planly-button-secondary" disabled={busy} onClick={() => { setError(null); setMode('details') }}>Отмена</button>
         <button type="button" className="planly-button-danger" disabled={busy} onClick={() => void remove()}>{busy ? 'Удаляем…' : 'Удалить мероприятие'}</button>
       </div>
-    </div> : <form ref={form} onSubmit={(e) => void submit(e)} noValidate aria-busy={busy} className="space-y-4">
+    </div> : <form id={formID} ref={form} onSubmit={(e) => void submit(e)} noValidate aria-busy={busy} className="space-y-4">
       {field('title', 'Название', 'text')}
       <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm font-medium">
         <input type="checkbox" className="size-5 accent-[var(--color-accent)]" checked={draft.allDay} disabled={busy} onChange={(e) => update('allDay', e.target.checked)} />Весь день
       </label>
-      <div className="grid min-w-0 gap-4 sm:grid-cols-2">
-        {draft.allDay ? <>{field('startDate', 'Первый день', 'date')}{field('endDate', 'Последний день (включительно)', 'date')}</> : <>{field('start', 'Начало', 'datetime-local')}{field('end', 'Окончание', 'datetime-local')}</>}
-      </div>
+      <EventScheduleFields key={String(draft.allDay)} draft={draft} errors={errors} disabled={busy}
+        timeZone={repeating ? rule.zone.trim() : timeZone} timeFormat={timeFormat} onChange={update} />
       <p className="text-xs text-[var(--color-muted)]">{draft.allDay ? 'Все выбранные дни входят в мероприятие.' : `Время в зоне ${repeating ? rule.zone.trim() : timeZone}. Если время повторяется при переводе часов, выбирается первое вхождение.`}</p>
+      <EventReminderField initialMinutes={confirmed?.reminderMinutes ?? 0} disabled={busy} error={errors.reminderMinutes}
+        onChange={value => {
+          setReminderMinutes(value)
+          setErrors(current => {
+            if (!current.reminderMinutes) return current
+            const next = { ...current }
+            delete next.reminderMinutes
+            return next
+          })
+        }} />
       {field('location', 'Место')}
       {field('link', 'Ссылка', 'url')}
       <div>
@@ -155,7 +173,7 @@ export function EventDialog({ event, initialDate, timeZone, csrfToken, fallbackF
       {!confirmed&&<RepeatPicker value={rule} onChange={setRule} enabled={repeating} onEnabledChange={value=>{setRepeating(value);setRuleErrors({})}} timed={!draft.allDay} anchor={draft.allDay?draft.startDate:draft.start} errors={ruleErrors} disabled={busy}/>}
       <div className="grid gap-2 sm:grid-cols-2">
         <button type="button" className="planly-button-secondary" disabled={busy} onClick={() => confirmed ? setMode('details') : onClose()}>Отмена</button>
-        <button type="submit" className="planly-button-primary" disabled={busy}>{busy ? 'Сохраняем…' : confirmed ? 'Сохранить' : repeating ? 'Создать серию мероприятий' : 'Создать мероприятие'}</button>
+        {!androidEditor && saveButton}
       </div>
     </form>}
   </Modal>

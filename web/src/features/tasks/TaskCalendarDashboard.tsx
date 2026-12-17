@@ -1,3 +1,4 @@
+import { useScheduleClock } from '../../shared/calendar/useScheduleClock'
 import { useOccurrences } from '../recurrence/useOccurrences'
 import { occurrenceTask, occurrenceEvent, sortCalendarItems } from '../recurrence/view'
 import { OccurrenceDialog } from '../recurrence/OccurrenceDialog'
@@ -5,6 +6,7 @@ import { RecurrenceLoadNotice } from '../recurrence/LoadNotice'
 import type { Occurrence } from '../recurrence/types'
 import { useCalendarPreferences } from '../../shared/calendar/preferences'
 import FullCalendar, {
+  type DateClickInfo,
   type DatesSetInfo,
   type EventClickInfo,
   type EventDropInfo,
@@ -26,7 +28,8 @@ import { BirthdayDialog } from '../birthdays/BirthdayDialog'
 import { birthdayAgeLabel, birthdayCalendarID, birthdayDateLabel, birthdayToCalendar } from '../birthdays/birthday-utils'
 import { useBirthdayData } from '../birthdays/useBirthdayData'
 import { EventDialog } from '../events/EventDialog'
-import { eventToCalendar, formatEventSchedule } from '../events/event-utils'
+import { eventToCalendar, formatEventSchedule, eventIsPast } from '../events/event-utils'
+import { upcomingDate, taskIsUpcoming } from './upcoming'
 import { useEventList } from '../events/useEventList'
 import type { PlanlyEvent } from '../events/types'
 import { listTasks, updateTask } from './api'
@@ -60,6 +63,20 @@ type LoadState =
   | { status: 'loaded'; items: Task[] }
   | { status: 'error' }
 
+const calendarViews = {
+  dayGridMonth: {
+    eventClass: 'planly-month-event',
+    eventInnerClass: 'planly-month-event-inner',
+    dayCellTopClass: 'planly-month-date',
+    moreLinkClass: 'planly-month-more',
+    // FullCalendar mounts this dialog outside the calendar's themed container.
+    popoverClass: 'planly-calendar planly-month-popover',
+    toolbarClass: 'planly-month-toolbar',
+    toolbarSectionClass: 'planly-month-section',
+    toolbarTitleClass: 'planly-month-title',
+  },
+}
+
 function useMobileCalendar(): boolean {
   const [isMobile, setIsMobile] = useState(() =>
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
@@ -86,7 +103,6 @@ export function TaskCalendarDashboard({
   onAuthenticationRequired,
 }: TaskCalendarDashboardProps) {
   const { timeFormat, weekStartsOn } = useCalendarPreferences()
-
   const [filtersOpen, setFiltersOpen] = useState(false)
   const filtersID = useId()
   const isMobile = useMobileCalendar()
@@ -100,6 +116,7 @@ export function TaskCalendarDashboard({
     [fallbackDate, searchParams],
   )
   const [range, setRange] = useState<TaskListRange | null>(null)
+  const compactMonth = isMobile && calendarURLState.view === 'month'
   const repeatTasks=useOccurrences('task',range,timeZone,onAuthenticationRequired)
   const repeatEvents=useOccurrences('event',range,timeZone,onAuthenticationRequired)
   const [occurrence,setOccurrence]=useState<{value:Occurrence;mode?:'details'|'delete'}|null>(null)
@@ -110,6 +127,7 @@ export function TaskCalendarDashboard({
   const [taskDialogBusy, setTaskDialogBusy] = useState(false)
   const [isCreateOpen, setIsCreateOpen] = useState(false)
   const [createPickerOpen, setCreatePickerOpen] = useState(false)
+  const [pickedDate, setPickedDate] = useState<string>()
   const [eventDialog, setEventDialog] = useState<PlanlyEvent | 'create' | null>(null)
   const [birthdayDialog, setBirthdayDialog] = useState<string | null>(null)
   const [showBirthdays, setShowBirthdays] = useState(true)
@@ -121,8 +139,8 @@ export function TaskCalendarDashboard({
   const [isMoving, setIsMoving] = useState(false)
   const [taskPendingDeletion, setTaskPendingDeletion] = useState<Task | null>(null)
   const [taskNotice, setTaskNotice] = useState<string | null>(null)
-  const taskPanelRef = useRef<HTMLElement>(null)
   const createButtonRef = useRef<HTMLButtonElement>(null)
+  const createReturnRef = useRef<HTMLElement | null>(null)
   const calendarAPIRef = useRef<DatesSetInfo['view']['calendar'] | null>(null)
 
   const tasks = useMemo(()=>sortCalendarItems([...(loadState.status==='loaded'?loadState.items:[]),...repeatTasks.items.map(occurrenceTask)],timeZone),[loadState,repeatTasks.items,timeZone])
@@ -159,7 +177,9 @@ export function TaskCalendarDashboard({
 
     const controller = new AbortController()
     void listTasks(range, controller.signal)
-      .then(({ items }) => setLoadState({ status: 'loaded', items }))
+      .then(({ items }) => {
+        if (!controller.signal.aborted) setLoadState({ status: 'loaded', items })
+      })
       .catch((error: unknown) => {
         if (controller.signal.aborted) {
           return
@@ -272,29 +292,52 @@ export function TaskCalendarDashboard({
     setAttempt((current) => current + 1)
   }
 
-  function toggleCreateForm() {
+  function openCreatePicker(date?: string, trigger?: HTMLElement | null) {
     setTaskNotice(null)
     setSelectedTask(null)
+    setPickedDate(date)
+    createReturnRef.current = trigger ?? createButtonRef.current
+    createReturnRef.current?.focus({ preventScroll: true })
     setCreatePickerOpen(true)
+  }
+
+  function handleDateClick(info: DateClickInfo) {
+    openCreatePicker(info.dateStr.slice(0, 10), info.dayEl?.querySelector<HTMLElement>('.planly-calendar-date-action'))
   }
 
   function closeCreateForm() {
     setIsCreateOpen(false)
-    createButtonRef.current?.focus()
   }
 
-  const agendaTitle = isMobile ? 'Задачи выбранного дня' : 'Задачи на экране'
+  const timeBoundaries = useMemo(() => [
+    ...tasks.filter(task => !task.completed).flatMap(({ schedule }) =>
+      schedule.type === 'timed' ? [Date.parse(schedule.at) + 1] : []),
+    ...meetings.flatMap(({ schedule }) => schedule.type === 'timed' ? [Date.parse(schedule.end)] : []),
+  ], [tasks, meetings])
+  const now = useScheduleClock(timeZone, timeBoundaries)
+  const today = upcomingDate(timeZone, now)
+  const upcomingTasks = showTasks ? tasks.filter(task => taskIsUpcoming(task, today, now)) : []
+  const upcomingMeetings = showEvents ? meetings.filter(event => !eventIsPast(event, timeZone, now)) : []
+  const upcomingBirthdays = showBirthdays ? birthdayData.occurrences.filter(value => value.date >= today) : []
+  const hasUpcoming = Boolean(upcomingTasks.length || upcomingMeetings.length || upcomingBirthdays.length)
+  const filterButton = (
+    <button type="button" className={`planly-button-secondary ${compactMonth ? 'size-11 shrink-0 p-0' : ''}`} aria-expanded={filtersOpen} aria-controls={filtersID} onClick={() => setFiltersOpen(!filtersOpen)}>
+      <FilterIcon className={compactMonth ? 'size-5' : 'size-4'} />
+      <span className={compactMonth ? 'sr-only' : undefined}>Фильтр</span>
+    </button>
+  )
 
   return (
-    <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1fr)_21rem]">
-      <section className="planly-card min-w-0 overflow-hidden p-3 sm:p-5" aria-labelledby="calendar-heading">
-        <div className="mb-4 flex items-start justify-between gap-3 px-1">
-          <div className="min-w-0">
-            <p className="planly-eyebrow">Ваше расписание</p>
+    <div className={`grid min-w-0 gap-4 ${hasUpcoming ? 'xl:grid-cols-[minmax(0,1fr)_21rem]' : ''}`}>
+      <section className={`planly-card min-w-0 overflow-hidden p-3 sm:p-5 ${compactMonth ? 'planly-month-compact' : ''}`} aria-labelledby="calendar-heading">
+        <div className={`flex gap-3 px-1 ${compactMonth ? 'mb-3 items-center' : 'mb-4 items-start'}`}>
+          <div className="min-w-0 flex-1">
+            {!compactMonth && <p className="planly-eyebrow">Ваше расписание</p>}
             <h1 className="mt-1 min-w-0 text-2xl font-semibold tracking-tight text-[var(--color-ink)]" id="calendar-heading">
               Календарь
             </h1>
           </div>
+          {compactMonth && filterButton}
           <button
             ref={createButtonRef}
             className="planly-button-primary size-11 shrink-0 p-0"
@@ -303,18 +346,17 @@ export function TaskCalendarDashboard({
             aria-haspopup="dialog"
             aria-expanded={createPickerOpen || isCreateOpen || eventDialog !== null || birthdayDialog !== null}
             title="Добавить запись"
-            onClick={toggleCreateForm}
+            onClick={() => openCreatePicker()}
           >
             <PlusIcon className="size-5" />
           </button>
         </div>
 
-        <div className="mb-4">
-          <button type="button" className="planly-button-secondary gap-2" aria-expanded={filtersOpen} aria-controls={filtersID} onClick={() => setFiltersOpen(!filtersOpen)}>
-            <FilterIcon className="size-4" />Фильтр
-            <span className="text-xs text-[var(--color-muted)]">{Number(showTasks) + Number(showEvents) + Number(showBirthdays)}/3</span>
-          </button>
-        </div>
+        {taskNotice && (
+          <SuccessNotice onDismiss={() => setTaskNotice(null)} className="mb-4">{taskNotice}</SuccessNotice>
+        )}
+
+        {!compactMonth && <div className="mb-4">{filterButton}</div>}
         <fieldset id={filtersID} hidden={!filtersOpen} className={filtersOpen ? "mb-4 flex flex-wrap gap-x-5 gap-y-2 rounded-xl border border-[var(--color-border)] p-3 text-sm" : "hidden"}>
           <legend className="sr-only">Показывать в календаре</legend>
           <label className="flex min-h-11 cursor-pointer items-center gap-2"><input type="checkbox" checked={showTasks} onChange={(e) => setShowTasks(e.target.checked)} className="size-4 accent-[var(--color-accent)]" /><TasksIcon className="size-4" />Задачи</label>
@@ -323,9 +365,7 @@ export function TaskCalendarDashboard({
         </fieldset>
         <RecurrenceLoadNotice kind="task" data={repeatTasks}/><RecurrenceLoadNotice kind="event" data={repeatEvents}/>
         {birthdayData.status === 'error' && <div className="planly-error mb-4" role="alert"><p>Не удалось загрузить дни рождения. Другие записи остаются доступны.</p><button type="button" className="planly-button-secondary mt-2" onClick={birthdayData.refresh}>Повторить загрузку дней рождения</button></div>}
-        {range && birthdayData.status === 'loading' && <p className="mb-3 text-sm text-[var(--color-muted)]" role="status">Загружаем дни рождения…</p>}
         {eventData.status === 'error' && <div className="planly-error mb-4" role="alert"><p>Не удалось загрузить мероприятия. Задачи остаются доступны.</p><button className="planly-button-secondary mt-2" type="button" onClick={eventData.refresh}>Повторить загрузку мероприятий</button></div>}
-        {range && eventData.status === 'loading' && <p className="mb-3 text-sm text-[var(--color-muted)]" role="status">Загружаем мероприятия…</p>}
         {mutationError && <p className="planly-error mb-4" role="alert">{mutationError}</p>}
         {loadState.status === 'error' && (
           <div className="planly-error mb-4" role="alert">
@@ -335,22 +375,31 @@ export function TaskCalendarDashboard({
             </button>
           </div>
         )}
-        {loadState.status === 'loading' && (
-          <p className="mb-4 text-sm text-[var(--color-muted)]" role="status">Загружаем задачи…</p>
-        )}
 
         <SegmentedControl className="planly-calendar-view-control" label="Вид календаря" value={calendarURLState.view}
           options={[{ value: 'month', label: 'Месяц' }, { value: 'week', label: 'Неделя' }, { value: 'day', label: 'День' }]}
           onValueChange={(view) => {
             setSearchParams(calendarSearchParams(searchParams, { ...calendarURLState, view }))
           }} />
-        <div className="planly-calendar" aria-busy={loadState.status === 'loading'}>
+        {calendarURLState.view === 'day' ? (
+          <button type="button" className="planly-button-secondary mb-2 text-sm"
+            onClick={(event) => openCreatePicker(calendarURLState.date, event.currentTarget)}>
+            <PlusIcon className="size-4" />
+            Добавить на {birthdayDateLabel(calendarURLState.date)}
+          </button>
+        ) : (
+          <p className={compactMonth ? 'sr-only' : 'mb-2 text-sm text-[var(--color-muted)]'}>Нажмите на дату, чтобы добавить запись.</p>
+        )}
+        <div className="planly-calendar" aria-busy={loadState.status === 'loading' || eventData.status === 'loading' || birthdayData.status === 'loading'}>
           <FullCalendar
             key={isMobile ? 'mobile' : 'desktop'}
             plugins={[monarchThemePlugin, dayGridPlugin, timeGridPlugin, interactionPlugin]}
             locale={ruLocale}
             timeZone={timeZone}
             initialView={toFullCalendarView(calendarURLState.view)}
+            views={calendarViews}
+            aspectRatio={compactMonth ? 0.88 : 1.35}
+            eventDisplay={calendarURLState.view === 'month' ? 'block' : 'auto'}
             initialDate={calendarURLState.date}
             viewClass={(info) => `planly-calendar-view planly-calendar-view--${fromFullCalendarView(info.view.type) ?? 'month'}`}
             firstDay={weekStartsOn === 'sunday' ? 0 : 1}
@@ -375,12 +424,34 @@ export function TaskCalendarDashboard({
             dayText="День"
             events={events}
             datesSet={handleDatesSet}
+            dateClick={handleDateClick}
+            dayCellClass="planly-calendar-add-date"
+            navLinks
+            navLinkClass="planly-calendar-date-action"
+            navLinkHint="Добавить запись на $0"
+            navLinkDayClick={(date, event) => openCreatePicker(
+              calendarDateForInstant(date, timeZone),
+              event.currentTarget instanceof HTMLElement ? event.currentTarget : null,
+            )}
             eventClick={handleEventClick}
             eventDrop={(info) => void handleEventDrop(info)}
             eventContent={(info) => {
               const kind = info.event.extendedProps.kind
-              const label = (kind === 'birthday' ? 'День рождения' : kind === 'event' ? 'Мероприятие' : 'Задача')+(info.event.extendedProps.recurring ? ' · Повторение' : '')
               const Icon = kind === 'birthday' ? BirthdayIcon : kind === 'event' ? EventIcon : TasksIcon
+              const label = (kind === 'birthday' ? 'День рождения' : kind === 'event' ? 'Мероприятие' : 'Задача')+(info.event.extendedProps.recurring ? ' · Повторение' : '')
+              if (info.view.type === 'dayGridMonth') {
+                const time = !info.event.allDay && info.timeText
+                const title = kind === 'birthday' ? info.event.extendedProps.occurrence.name : info.event.title
+                const details = `${label}: ${info.event.title}${time ? ` · ${time}` : ''}`
+                return <span className="planly-event-content" title={details}>
+                  <span className="sr-only">{details}</span>
+                  <span className="planly-event-title" aria-hidden="true">
+                    {kind !== 'event' && <Icon className="planly-month-icon" />}
+                    {title}
+                  </span>
+                  {time && <span className="planly-event-time" aria-hidden="true">{time}</span>}
+                </span>
+              }
               return <span className="planly-event-content" title={`${label}: ${info.event.title}`}>
                 <Icon className="size-3 shrink-0" />
                 {info.event.extendedProps.recurring&&<ReopenIcon className="size-3 shrink-0"/>}
@@ -393,23 +464,19 @@ export function TaskCalendarDashboard({
         </div>
       </section>
 
-      <aside ref={taskPanelRef} className="space-y-4" aria-label="Панель задач" tabIndex={-1}>
-        {taskNotice && (
-          <SuccessNotice className="mb-4">{taskNotice}</SuccessNotice>
-        )}
-
-        {showBirthdays && <section className="planly-card p-4" aria-label="Дни рождения">
+      {hasUpcoming && <aside className="space-y-4" aria-label="Панель задач">
+        {upcomingBirthdays.length > 0 && <section className="planly-card p-4" aria-label="Дни рождения">
           <h2 className="text-lg font-semibold">Дни рождения</h2>
-          {birthdayData.status === 'loaded' && (birthdayData.occurrences.length ? <ul className="mt-2 divide-y divide-[var(--color-border)]">{birthdayData.occurrences.map((value) => <li key={birthdayCalendarID(value)}><button type="button" className="min-h-11 w-full cursor-pointer py-3 text-left focus-visible:outline-2 focus-visible:outline-[var(--color-focus)]" onClick={() => { setBirthdayDialog(value.birthdayId); setSelectedTask(null) }}><span className="block break-words text-sm font-semibold">{value.name}</span><span className="mt-1 block text-xs leading-5 text-[var(--color-muted)]">{birthdayDateLabel(value.date)} · {birthdayAgeLabel(value.age)}</span></button></li>)}</ul> : <p className="mt-2 text-sm text-[var(--color-muted)]">В этом диапазоне нет дней рождения.</p>)}
+          <ul className="mt-2 divide-y divide-[var(--color-border)]">{upcomingBirthdays.map((value) => <li key={birthdayCalendarID(value)}><button type="button" className="min-h-11 w-full cursor-pointer py-3 text-left focus-visible:outline-2 focus-visible:outline-[var(--color-focus)]" onClick={() => { setBirthdayDialog(value.birthdayId); setSelectedTask(null) }}><span className="block break-words text-sm font-semibold">{value.name}</span><span className="mt-1 block text-xs leading-5 text-[var(--color-muted)]">{birthdayDateLabel(value.date)} · {birthdayAgeLabel(value.age)}</span></button></li>)}</ul>
         </section>}
-        {showEvents && <section className="planly-card p-4" aria-label="Мероприятия">
+        {upcomingMeetings.length > 0 && <section className="planly-card p-4" aria-label="Мероприятия">
           <h2 className="text-lg font-semibold">Мероприятия</h2>
-          {(eventData.status === 'loaded'||repeatEvents.items.length>0) && (meetings.length ? <ul className="mt-2 divide-y divide-[var(--color-border)]">{meetings.map((value) => <li key={value.id}><button className="w-full cursor-pointer py-3 text-left focus-visible:outline-2 focus-visible:outline-[var(--color-focus)]" type="button" onClick={() => { if(value.recurrence)setOccurrence({value:value.recurrence});else setEventDialog(value); setSelectedTask(null) }}><span className="block break-words text-sm font-semibold">{value.recurrence?'Повторение · ':''}{value.title}</span><span className="mt-1 block text-xs leading-5 text-[var(--color-muted)]">{formatEventSchedule(value, timeZone, timeFormat)}</span></button></li>)}</ul> : repeatEvents.status==='loaded' ? <p className="mt-2 text-sm text-[var(--color-muted)]">В этом диапазоне нет мероприятий.</p> : null)}
+          <ul className="mt-2 divide-y divide-[var(--color-border)]">{upcomingMeetings.map((value) => <li key={value.id}><button className="w-full cursor-pointer py-3 text-left focus-visible:outline-2 focus-visible:outline-[var(--color-focus)]" type="button" onClick={() => { if(value.recurrence)setOccurrence({value:value.recurrence});else setEventDialog(value); setSelectedTask(null) }}><span className="block break-words text-sm font-semibold">{value.recurrence?'Повторение · ':''}{value.title}</span><span className="mt-1 block text-xs leading-5 text-[var(--color-muted)]">{formatEventSchedule(value, timeZone, timeFormat)}</span></button></li>)}</ul>
         </section>}
-        <TaskAgenda
-          tasks={tasks}
+        {upcomingTasks.length > 0 && <TaskAgenda
+          tasks={upcomingTasks}
           timeZone={timeZone}
-          title={agendaTitle}
+          title="Предстоящие задачи"
           csrfToken={csrfToken}
           onAuthenticationRequired={onAuthenticationRequired}
           onEditTask={(task) => {
@@ -428,11 +495,11 @@ export function TaskCalendarDashboard({
             setTaskNotice(null)
             setTaskPendingDeletion(task)
           }}
-        />
-      </aside>
+        />}
+      </aside>}
 
-      {occurrence&&<OccurrenceDialog key={`${occurrence.value.seriesId}/${occurrence.value.occurrenceDate}`} initial={occurrence.value} initialMode={occurrence.mode} timeZone={timeZone} csrfToken={csrfToken} fallbackFocusRef={taskPanelRef} onAuthenticationRequired={onAuthenticationRequired} onClose={()=>{setOccurrence(null);repeatTasks.refresh();repeatEvents.refresh()}} onChanged={message=>{setOccurrence(null);repeatTasks.refresh();repeatEvents.refresh();setTaskNotice(message)}}/>}
-      {selectedTask && <Modal title={taskDialogMode === 'edit' ? 'Изменить задачу' : 'Задача'} focusKey={taskDialogMode} busy={taskDialogBusy} fallbackFocusRef={taskPanelRef} onClose={() => { if (!taskDialogBusy) setSelectedTask(null) }}>
+      {occurrence&&<OccurrenceDialog key={`${occurrence.value.seriesId}/${occurrence.value.occurrenceDate}`} initial={occurrence.value} initialMode={occurrence.mode} timeZone={timeZone} csrfToken={csrfToken} fallbackFocusRef={createButtonRef} onAuthenticationRequired={onAuthenticationRequired} onClose={()=>{setOccurrence(null);repeatTasks.refresh();repeatEvents.refresh()}} onChanged={message=>{setOccurrence(null);repeatTasks.refresh();repeatEvents.refresh();setTaskNotice(message)}}/>}
+      {selectedTask && <Modal title={taskDialogMode === 'edit' ? 'Изменить задачу' : 'Задача'} focusKey={taskDialogMode} busy={taskDialogBusy} fallbackFocusRef={createButtonRef} onClose={() => { if (!taskDialogBusy) setSelectedTask(null) }}>
         {taskDialogMode === 'edit' ? <TaskEditForm
           key={`${selectedTask.id}-${selectedTask.updatedAt}`}
           task={selectedTask}
@@ -463,21 +530,23 @@ export function TaskCalendarDashboard({
         </div>}
       </Modal>}
 
-      {createPickerOpen && <Modal title="Что добавить?" fallbackFocusRef={createButtonRef} onClose={() => setCreatePickerOpen(false)}>
+      {createPickerOpen && <Modal title="Что добавить?" fallbackFocusRef={createReturnRef} onClose={() => setCreatePickerOpen(false)}>
+        <p className="mb-5 text-sm leading-6 text-[var(--color-muted)]">{pickedDate ? birthdayDateLabel(pickedDate) : 'Выберите, что появится в вашем календаре.'}</p>
         <div className="grid gap-3 sm:grid-cols-3">
-          <button data-autofocus type="button" className="planly-button-secondary min-h-20" onClick={() => { setCreatePickerOpen(false); setIsCreateOpen(true) }}><TasksIcon />Задачу</button>
-          <button type="button" className="planly-button-secondary min-h-20" onClick={() => { setCreatePickerOpen(false); setEventDialog('create') }}><EventIcon />Мероприятие</button>
-          <button type="button" className="planly-button-secondary min-h-20" onClick={() => { setCreatePickerOpen(false); setBirthdayDialog('create') }}><BirthdayIcon />День рождения</button>
+          <button type="button" aria-label="Задачу" className="planly-create-choice" onClick={() => { setCreatePickerOpen(false); setIsCreateOpen(true) }}><span className="planly-create-choice-icon"><TasksIcon /></span><span className="font-semibold">Задачу</span><span className="text-xs leading-5 text-[var(--color-muted)]">Запланировать дело</span></button>
+          <button type="button" aria-label="Мероприятие" className="planly-create-choice" onClick={() => { setCreatePickerOpen(false); setEventDialog('create') }}><span className="planly-create-choice-icon text-[var(--color-meeting)]"><EventIcon /></span><span className="font-semibold">Мероприятие</span><span className="text-xs leading-5 text-[var(--color-muted)]">Назначить встречу</span></button>
+          <button type="button" aria-label="День рождения" className="planly-create-choice" onClick={() => { setCreatePickerOpen(false); setBirthdayDialog('create') }}><span className="planly-create-choice-icon text-[var(--color-birthday)]"><BirthdayIcon /></span><span className="font-semibold">День рождения</span><span className="text-xs leading-5 text-[var(--color-muted)]">Сохранить важную дату</span></button>
         </div>
       </Modal>}
-      {birthdayDialog && <BirthdayDialog key={birthdayDialog} birthdayId={birthdayDialog === 'create' ? undefined : birthdayDialog} initialDate={calendarURLState.date} timeZone={timeZone} csrfToken={csrfToken} fallbackFocusRef={taskPanelRef} onAuthenticationRequired={onAuthenticationRequired} onClose={() => setBirthdayDialog(null)} onSaved={(value) => { setBirthdayDialog(null); birthdayData.refresh(); setTaskNotice(`День рождения «${value.name}» сохранён. Появления вне показанного диапазона доступны в разделе «Дни рождения».`) }} onDeleted={() => { setBirthdayDialog(null); birthdayData.refresh(); setTaskNotice('День рождения удалён вместе со всеми ежегодными появлениями.') }} />}
-      {eventDialog && <EventDialog key={eventDialog === 'create' ? 'create' : eventDialog.id} event={eventDialog === 'create' ? undefined : eventDialog} initialDate={calendarURLState.date} timeZone={timeZone} csrfToken={csrfToken} fallbackFocusRef={createButtonRef} onAuthenticationRequired={onAuthenticationRequired} onClose={() => setEventDialog(null)} onSeriesCreated={()=>{setEventDialog(null);repeatEvents.refresh();setTaskNotice('Серия мероприятий создана. Повторения вне показанного диапазона появятся при смене даты.')}} onSaved={(value) => { setEventDialog(null); eventData.refresh(); setTaskNotice(`Мероприятие «${value.title}» сохранено. Если его даты вне показанного диапазона, переключите календарь.`) }} onDeleted={() => { setEventDialog(null); eventData.refresh(); setTaskNotice('Мероприятие удалено.') }} />}
+      {birthdayDialog && <BirthdayDialog key={birthdayDialog} birthdayId={birthdayDialog === 'create' ? undefined : birthdayDialog} initialDate={birthdayDialog === 'create' ? pickedDate ?? calendarURLState.date : calendarURLState.date} timeZone={timeZone} csrfToken={csrfToken} fallbackFocusRef={birthdayDialog === 'create' ? createReturnRef : createButtonRef} onAuthenticationRequired={onAuthenticationRequired} onClose={() => setBirthdayDialog(null)} onSaved={(value) => { setBirthdayDialog(null); birthdayData.refresh(); setTaskNotice(`День рождения «${value.name}» сохранён. Появления вне показанного диапазона доступны в разделе «Дни рождения».`) }} onDeleted={() => { setBirthdayDialog(null); birthdayData.refresh(); setTaskNotice('День рождения удалён вместе со всеми ежегодными появлениями.') }} />}
+      {eventDialog && <EventDialog key={eventDialog === 'create' ? 'create' : eventDialog.id} event={eventDialog === 'create' ? undefined : eventDialog} initialDate={eventDialog === 'create' ? pickedDate ?? calendarURLState.date : calendarURLState.date} timeZone={timeZone} csrfToken={csrfToken} fallbackFocusRef={eventDialog === 'create' ? createReturnRef : createButtonRef} onAuthenticationRequired={onAuthenticationRequired} onClose={() => setEventDialog(null)} onSeriesCreated={()=>{setEventDialog(null);repeatEvents.refresh();setTaskNotice('Серия мероприятий создана. Повторения вне показанного диапазона появятся при смене даты.')}} onSaved={(value) => { setEventDialog(null); eventData.refresh(); setTaskNotice(`Мероприятие «${value.title}» сохранено. Если его даты вне показанного диапазона, переключите календарь.`) }} onDeleted={() => { setEventDialog(null); eventData.refresh(); setTaskNotice('Мероприятие удалено.') }} />}
 
       {isCreateOpen && !selectedTask && (
         <TaskCreateDialog
           csrfToken={csrfToken}
           timeZone={timeZone}
-          fallbackFocusRef={createButtonRef}
+          initialDate={pickedDate}
+          fallbackFocusRef={createReturnRef}
           onAuthenticationRequired={onAuthenticationRequired}
           onCancel={closeCreateForm}
           onSeriesCreated={()=>{setIsCreateOpen(false);repeatTasks.refresh();setTaskNotice('Серия задач создана. Повторения вне показанного диапазона появятся при смене даты.')}}
@@ -493,7 +562,7 @@ export function TaskCalendarDashboard({
         <TaskDeleteDialog
           task={taskPendingDeletion}
           csrfToken={csrfToken}
-          fallbackFocusRef={taskPanelRef}
+          fallbackFocusRef={createButtonRef}
           onAuthenticationRequired={onAuthenticationRequired}
           onCancel={() => setTaskPendingDeletion(null)}
           onDeleted={removeTask}

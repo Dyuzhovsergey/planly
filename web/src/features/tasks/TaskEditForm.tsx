@@ -1,5 +1,7 @@
 import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react'
 import { DateTimeField } from '../../shared/ui/DateTimeField'
+import { TaskColorPicker } from './TaskColorPicker'
+import { taskColorOption } from './task-colors'
 
 import { ApiError } from '../../shared/api/client'
 import { updateTask } from './api'
@@ -19,6 +21,7 @@ interface TaskEditFormProps {
 interface FieldErrors {
   title?: string
   description?: string
+  color?: string
   schedule?: string
 }
 
@@ -39,6 +42,8 @@ export function TaskEditForm({
   )
   const [title, setTitle] = useState(task.title)
   const [description, setDescription] = useState(task.description)
+  const initialColor = taskColorOption(task.color).value
+  const [color, setColor] = useState(initialColor)
   const [scheduleType, setScheduleType] = useState<TaskSchedule['type']>(task.schedule.type)
   const [scheduleValue, setScheduleValue] = useState(initialScheduleValue)
   const [isSubmitting, setIsSubmitting] = useState(false)
@@ -47,15 +52,17 @@ export function TaskEditForm({
   const [fieldToFocus, setFieldToFocus] = useState<FieldName | null>(null)
   const titleInputRef = useRef<HTMLInputElement>(null)
   const descriptionInputRef = useRef<HTMLTextAreaElement>(null)
+  const colorInputRef = useRef<HTMLFieldSetElement>(null)
   const scheduleInputRef = useRef<HTMLFieldSetElement>(null)
 
   const normalizedTitle = title.trim()
   const titleChanged = normalizedTitle !== task.title
   const descriptionChanged = description !== task.description
+  const colorChanged = color !== initialColor
   const scheduleChanged = !task.completed && (
     scheduleType !== task.schedule.type || scheduleValue !== initialScheduleValue
   )
-  const hasChanges = titleChanged || descriptionChanged || scheduleChanged
+  const hasChanges = titleChanged || descriptionChanged || colorChanged || scheduleChanged
 
   useEffect(() => {
     titleInputRef.current?.focus()
@@ -68,6 +75,7 @@ export function TaskEditForm({
     const inputs = {
       title: titleInputRef,
       description: descriptionInputRef,
+      color: colorInputRef,
       schedule: scheduleInputRef,
     }
     inputs[fieldToFocus].current?.focus()
@@ -87,6 +95,9 @@ export function TaskEditForm({
     }
     if (descriptionChanged) {
       input.description = description
+    }
+    if (colorChanged) {
+      input.color = color
     }
     if (scheduleChanged) {
       if (scheduleType === 'allDay') {
@@ -154,6 +165,7 @@ export function TaskEditForm({
         const nextErrors: FieldErrors = {
           title: apiErrors.title?.[0],
           description: apiErrors.description?.[0],
+          color: apiErrors.color ? 'Выберите цвет из палитры Planly.' : undefined,
           schedule: apiErrors['schedule.type']?.[0]
             ?? apiErrors['schedule.at']?.[0]
             ?? apiErrors['schedule.date']?.[0],
@@ -163,6 +175,8 @@ export function TaskEditForm({
           setFieldToFocus('title')
         } else if (nextErrors.description) {
           setFieldToFocus('description')
+        } else if (nextErrors.color) {
+          setFieldToFocus('color')
         } else if (nextErrors.schedule) {
           setFieldToFocus('schedule')
         } else {
@@ -241,6 +255,12 @@ export function TaskEditForm({
             </p>
           )}
         </div>
+
+        <TaskColorPicker value={color} inputRef={colorInputRef} disabled={isSubmitting} error={fieldErrors.color}
+          onChange={value => {
+            setColor(value)
+            clearFieldError('color')
+          }} />
 
         <fieldset disabled={task.completed || isSubmitting}>
           <legend className="text-sm font-medium text-[var(--color-ink)]">Расписание</legend>

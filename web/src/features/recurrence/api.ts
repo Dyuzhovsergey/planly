@@ -13,3 +13,8 @@ export async function changeSeries(value: Series, input: Patch, csrf: string): P
 export async function changeOccurrence(value: Occurrence, input: Patch, csrf: string): Promise<Occurrence> { return { ...await request<Omit<Occurrence,'kind'>>(`${path(value.kind)}/${value.seriesId}/occurrences/${value.occurrenceDate}`, { method:'PATCH', headers:{ 'Content-Type':'application/json','X-CSRF-Token':csrf,'If-Match':seriesTag(value.seriesId,value.seriesRevision) }, body:JSON.stringify(input) }), kind:value.kind } }
 export function removeSeries(value: Series, csrf: string): Promise<void> { return request(`${path(value.kind)}/${value.id}`, { method:'DELETE',headers:{'X-CSRF-Token':csrf,'If-Match':seriesTag(value.id,value.revision)} }) }
 export function removeOccurrence(value: Occurrence, csrf: string): Promise<void> { return request(`${path(value.kind)}/${value.seriesId}/occurrences/${value.occurrenceDate}`, { method:'DELETE',headers:{'X-CSRF-Token':csrf,'If-Match':seriesTag(value.seriesId,value.seriesRevision)} }) }
+export function removeFollowing(value: Occurrence, csrf: string): Promise<void> {
+  return request(`${path(value.kind)}/${value.seriesId}/occurrences/${value.occurrenceDate}/following`, {
+    method: 'DELETE', headers: { 'X-CSRF-Token': csrf, 'If-Match': seriesTag(value.seriesId, value.seriesRevision) },
+  })
+}

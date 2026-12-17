@@ -1,3 +1,4 @@
+import { taskColorClass } from './task-colors'
 import { useCalendarPreferences } from '../../shared/calendar/preferences'
 import { useRef, useState, type DragEvent } from 'react'
 
@@ -182,9 +183,10 @@ export function TaskBoard({
                       }}
                     >
                       <div className="flex items-start gap-3">
-                        <span className={`mt-0.5 grid size-9 shrink-0 place-items-center rounded-xl ${task.completed
-                          ? 'bg-[var(--color-surface-muted)] text-[var(--color-muted)]'
-                          : 'bg-[var(--color-accent-soft)] text-[var(--color-accent-strong)]'}`}>
+                        <span className={`mt-0.5 grid size-9 shrink-0 place-items-center rounded-xl ${task.color && task.color !== 'orange'
+                          ? `planly-task-tinted-icon ${taskColorClass(task.color)}`
+                          : task.completed ? 'bg-[var(--color-surface-muted)] text-[var(--color-muted)]'
+                            : 'bg-[var(--color-accent-soft)] text-[var(--color-accent-strong)]'}`}>
                           <Icon className="size-4" />
                         </span>
                         <button

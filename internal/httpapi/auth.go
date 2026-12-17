@@ -20,7 +20,9 @@ const (
 
 // AuthService describes authentication operations required by HTTP handlers.
 type AuthService interface {
-	Register(context.Context, auth.RegisterInput) (auth.AuthResult, error)
+	StartRegistration(context.Context, auth.RegisterInput, string) (auth.Challenge, error)
+	ResendRegistration(context.Context, string, string) (auth.Challenge, error)
+	VerifyRegistration(context.Context, string, string) (auth.AuthResult, error)
 	Login(context.Context, auth.LoginInput) (auth.AuthResult, error)
 	Logout(context.Context, string, string) error
 	Authenticate(context.Context, string) (auth.SessionIdentity, error)
@@ -30,14 +32,16 @@ type AuthService interface {
 // AuthConfig contains browser-facing authentication settings.
 type AuthConfig struct {
 	AllowedOrigin string
+	BehindCaddy   bool
 	CookieSecure  bool
 }
 
 type authHandler struct {
-	service    AuthService
-	origin     string
-	cookieName string
-	secure     bool
+	service     AuthService
+	origin      string
+	cookieName  string
+	secure      bool
+	behindCaddy bool
 }
 
 type registerRequest struct {
@@ -75,38 +79,12 @@ func newAuthHandler(service AuthService, config AuthConfig) *authHandler {
 		cookieName = productionSessionCookie
 	}
 	return &authHandler{
-		service:    service,
-		origin:     config.AllowedOrigin,
-		cookieName: cookieName,
-		secure:     config.CookieSecure,
+		service:     service,
+		origin:      config.AllowedOrigin,
+		cookieName:  cookieName,
+		secure:      config.CookieSecure,
+		behindCaddy: config.BehindCaddy,
 	}
-}
-
-func (handler *authHandler) register(response http.ResponseWriter, request *http.Request) {
-	if !handler.originAllowed(request) {
-		writeProblem(response, http.StatusForbidden, "origin_not_allowed")
-		return
-	}
-
-	var body registerRequest
-	if err := decodeJSON(response, request, &body); err != nil {
-		writeProblem(response, http.StatusBadRequest, "invalid_request")
-		return
-	}
-
-	result, err := handler.service.Register(request.Context(), auth.RegisterInput{
-		Username: body.Username,
-		Email:    body.Email,
-		Password: body.Password,
-		TimeZone: body.TimeZone,
-	})
-	if err != nil {
-		handler.writeAuthError(response, err)
-		return
-	}
-
-	handler.setSessionCookie(response, result)
-	writeJSON(response, http.StatusCreated, makeAuthResponse(result))
 }
 
 func (handler *authHandler) login(response http.ResponseWriter, request *http.Request) {
@@ -190,6 +168,16 @@ func (handler *authHandler) writeAuthError(response http.ResponseWriter, err err
 	switch {
 	case errors.As(err, &validationErr):
 		writeProblemWithErrors(response, http.StatusUnprocessableEntity, "validation_failed", validationErr.Fields)
+	case errors.Is(err, auth.ErrMailUnavailable):
+		writeProblem(response, http.StatusServiceUnavailable, "verification_mail_unavailable")
+	case errors.Is(err, auth.ErrSendLimited):
+		writeProblem(response, http.StatusTooManyRequests, "verification_rate_limited")
+	case errors.Is(err, auth.ErrCodeInvalid):
+		writeProblem(response, http.StatusUnprocessableEntity, "verification_code_invalid")
+	case errors.Is(err, auth.ErrCodeExpired):
+		writeProblem(response, http.StatusGone, "verification_code_expired")
+	case errors.Is(err, auth.ErrRegistrationGone):
+		writeProblem(response, http.StatusGone, "registration_expired")
 	case errors.Is(err, auth.ErrEmailTaken):
 		writeProblem(response, http.StatusConflict, "email_already_registered")
 	case errors.Is(err, auth.ErrUsernameTaken):

@@ -2,6 +2,7 @@ package recurrence
 
 import (
 	"context"
+	"slices"
 	"time"
 )
 
@@ -44,7 +45,7 @@ func (s *Service) Update(ctx context.Context, owner string, kind Kind, id string
 		if revision != b.Series.Revision {
 			return false, false, ErrRevision
 		}
-		if empty(p) || p.Completed != nil || (kind == Task && (p.Location != nil || p.Link != nil)) {
+		if empty(p) || p.Completed != nil || (kind == Event && p.Color != nil) || (kind == Task && (p.Location != nil || p.Link != nil || p.ReminderMinutes != nil)) {
 			return false, false, invalid("body")
 		}
 		d := b.Series.Definition
@@ -106,7 +107,7 @@ func (s *Service) UpdateOccurrence(ctx context.Context, owner string, kind Kind,
 		if revision != b.Series.Revision {
 			return false, false, ErrRevision
 		}
-		if empty(p) || p.Recurrence != nil || (kind == Event && p.Completed != nil) || (kind == Task && (p.Location != nil || p.Link != nil)) {
+		if empty(p) || p.Recurrence != nil || (kind == Event && (p.Completed != nil || p.Color != nil)) || (kind == Task && (p.Location != nil || p.Link != nil || p.ReminderMinutes != nil)) {
 			return false, false, invalid("body")
 		}
 		if current.CompletedAt != nil && p.Schedule != nil && (p.Completed == nil || *p.Completed) {
@@ -119,7 +120,7 @@ func (s *Service) UpdateOccurrence(ctx context.Context, owner string, kind Kind,
 		if content.Schedule.Type != b.Series.Schedule.Type {
 			return false, false, invalid("schedule.type")
 		}
-		completionOnly := p.Completed != nil && p.Title == nil && p.Description == nil && p.Location == nil && p.Link == nil && p.Schedule == nil
+		completionOnly := p.Completed != nil && p.Title == nil && p.Description == nil && p.Color == nil && p.Location == nil && p.Link == nil && p.Schedule == nil
 		if completionOnly && (*p.Completed == (current.CompletedAt != nil)) {
 			return false, false, nil
 		}
@@ -188,6 +189,30 @@ func (s *Service) DeleteOccurrence(ctx context.Context, owner string, kind Kind,
 		return true, false, nil
 	})
 	return b.Series.Revision, err
+}
+
+// DeleteFollowing removes an occurrence and the remaining tail by nominal date.
+func (s *Service) DeleteFollowing(ctx context.Context, owner string, kind Kind, id, date string, revision int64) error {
+	cutoff, err := parseDate(date)
+	if !uuidPattern.MatchString(id) || err != nil {
+		return ErrNotFound
+	}
+	_, err = s.repository.Mutate(ctx, owner, kind, id, func(b *Bundle, _ time.Time) (bool, bool, error) {
+		if _, err := effective(*b, date); err != nil {
+			return false, false, err
+		}
+		if revision != b.Series.Revision {
+			return false, false, ErrRevision
+		}
+		position, _ := ordinal(b.Series.Definition, cutoff)
+		if position == 1 {
+			return true, true, nil
+		}
+		b.Series.Recurrence.End = Ending{Type: "until", Date: cutoff.AddDate(0, 0, -1).Format(time.DateOnly)}
+		b.Exceptions = slices.DeleteFunc(slices.Clone(b.Exceptions), func(item Exception) bool { return item.Date >= date })
+		return true, false, nil
+	})
+	return err
 }
 
 // List generates a bounded effective range from a consistent repository snapshot.

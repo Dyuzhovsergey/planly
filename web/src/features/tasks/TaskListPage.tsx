@@ -342,16 +342,12 @@ export function TaskListPage({
         )}
 
         {taskNotice && (
-          <SuccessNotice className="mt-4">{taskNotice}</SuccessNotice>
+          <SuccessNotice onDismiss={() => setTaskNotice(null)} className="mt-4">{taskNotice}</SuccessNotice>
         )}
 
         <RecurrenceLoadNotice kind="task" data={repeats}/>
         {taskError && (
           <div className="planly-error mt-4" role="alert"><p>{taskError}</p><button type="button" className="planly-button-secondary mt-2" onClick={()=>{refreshTasks();repeats.refresh();setTaskError(null)}}>Обновить список</button></div>
-        )}
-
-        {isLoading && (
-          <p className="mt-6 text-sm text-[var(--color-muted)]" role="status">Загружаем задачи…</p>
         )}
 
         {loadState.status === 'error' && loadState.month === urlState.month && (

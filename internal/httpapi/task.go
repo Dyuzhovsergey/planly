@@ -30,6 +30,7 @@ type taskHandler struct {
 type createTaskRequest struct {
 	Title       string                    `json:"title"`
 	Description string                    `json:"description"`
+	Color       optionalField[string]     `json:"color"`
 	Schedule    createTaskScheduleRequest `json:"schedule"`
 }
 
@@ -42,6 +43,7 @@ type createTaskScheduleRequest struct {
 type updateTaskRequest struct {
 	Title       optionalField[string]                    `json:"title"`
 	Description optionalField[string]                    `json:"description"`
+	Color       optionalField[string]                    `json:"color"`
 	Schedule    optionalField[createTaskScheduleRequest] `json:"schedule"`
 	Completed   optionalField[bool]                      `json:"completed"`
 }
@@ -69,6 +71,7 @@ type taskResponse struct {
 	ID          string               `json:"id"`
 	Title       string               `json:"title"`
 	Description string               `json:"description"`
+	Color       string               `json:"color,omitempty"`
 	Schedule    taskScheduleResponse `json:"schedule"`
 	Completed   bool                 `json:"completed"`
 	CompletedAt *time.Time           `json:"completedAt"`
@@ -106,6 +109,7 @@ func (handler *taskHandler) create(response http.ResponseWriter, request *http.R
 	created, err := handler.service.Create(request.Context(), identity.User.ID, task.CreateInput{
 		Title:       body.Title,
 		Description: body.Description,
+		Color:       body.Color.value,
 		Schedule: task.ScheduleInput{
 			Type: body.Schedule.Type,
 			At:   body.Schedule.At,
@@ -165,6 +169,9 @@ func (handler *taskHandler) update(response http.ResponseWriter, request *http.R
 	}
 	if body.Description.set {
 		input.Description = &body.Description.value
+	}
+	if body.Color.set {
+		input.Color = &body.Color.value
 	}
 	if body.Schedule.set {
 		input.Schedule = &task.ScheduleInput{
@@ -281,6 +288,7 @@ func makeTaskResponse(value task.Task) (taskResponse, error) {
 		ID:          value.ID,
 		Title:       value.Title,
 		Description: value.Description,
+		Color:       value.Color,
 		Completed:   value.CompletedAt != nil,
 		CreatedAt:   value.CreatedAt.UTC(),
 		UpdatedAt:   value.UpdatedAt.UTC(),

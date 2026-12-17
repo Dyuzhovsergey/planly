@@ -23,37 +23,21 @@ export function TaskAgenda({
   onDeleteTask,
 }: TaskAgendaProps) {
   return (
-    <section className="planly-card p-5" aria-labelledby="task-agenda-title">
-      <div className="flex items-center justify-between gap-3">
-        <div>
-          <p className="planly-eyebrow">Расписание</p>
-          <h2 className="mt-1 text-lg font-semibold text-[var(--color-ink)]" id="task-agenda-title">
-            {title}
-          </h2>
-        </div>
-        <span className="rounded-full bg-[var(--color-accent-soft)] px-2.5 py-1 text-xs font-semibold text-[var(--color-accent-strong)]">
-          {tasks.length}
-        </span>
-      </div>
+    <section className="planly-card p-4" aria-labelledby="task-agenda-title">
+      <h2 className="text-lg font-semibold" id="task-agenda-title">{title}</h2>
 
-      {tasks.length === 0 ? (
-        <p className="mt-4 rounded-2xl bg-[var(--color-surface-muted)] p-4 text-sm leading-6 text-[var(--color-muted)]">
-          В этом диапазоне задач нет. Создайте первую задачу рядом с календарём.
-        </p>
-      ) : (
-        <div className="mt-4">
-          <TaskListItems
-            tasks={tasks.slice(0, 8)}
-            timeZone={timeZone}
-            csrfToken={csrfToken}
-            onAuthenticationRequired={onAuthenticationRequired}
-            onEditTask={onEditTask}
-            onTaskUpdated={onTaskUpdated}
-            onDeleteTask={onDeleteTask}
-            ariaLabel="Задачи выбранного периода"
-          />
-        </div>
-      )}
+      <div className="mt-2">
+        <TaskListItems
+          tasks={tasks}
+          timeZone={timeZone}
+          csrfToken={csrfToken}
+          onAuthenticationRequired={onAuthenticationRequired}
+          onEditTask={onEditTask}
+          onTaskUpdated={onTaskUpdated}
+          onDeleteTask={onDeleteTask}
+          ariaLabel="Предстоящие задачи"
+        />
+      </div>
     </section>
   )
 }

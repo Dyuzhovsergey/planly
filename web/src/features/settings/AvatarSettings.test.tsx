@@ -10,11 +10,13 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 it('previews a preset and waits for confirmation before showing success', async () => {
  let resolve!: (result: AuthEnvelope) => void
  const save = vi.fn(() => new Promise<AuthEnvelope>((yes) => { resolve = yes }))
- render(<AvatarSettings user={user} onSave={save} onAuthenticationRequired={vi.fn()} />)
+ const { container } = render(<AvatarSettings user={user} onSave={save} onAuthenticationRequired={vi.fn()} />)
  expect(screen.getByRole('button', { name: 'Сохранить фото' })).toBeDisabled()
  expect(screen.getByRole('button', { name: 'Удалить фото' })).toBeDisabled()
- fireEvent.click(screen.getByRole('button', { name: 'Сиреневый фон, борода' }))
- expect(screen.getByRole('button', { name: 'Сиреневый фон, борода' })).toHaveAttribute('aria-pressed', 'true')
+ const preset = screen.getByRole('button', { name: 'Сиреневый фон, борода' })
+ fireEvent.click(preset)
+ expect(preset).toHaveAttribute('aria-pressed', 'true')
+ expect(container.querySelector('img')).toHaveAttribute('src', preset.querySelector('img')!.getAttribute('src'))
  expect(save).not.toHaveBeenCalled()
  fireEvent.click(screen.getByRole('button', { name: 'Сохранить фото' }))
  expect(save).toHaveBeenCalledWith({ type: 'preset', presetId: 'preset-2' })
@@ -81,8 +83,9 @@ it('falls back on failed image load and recovers for a new image version', () =>
  const { rerender, container } = render(<UserAvatar name="Сергей" src="/old" />)
  fireEvent.error(container.querySelector('img')!)
  expect(container).toHaveTextContent('С')
- rerender(<UserAvatar name="Сергей" src="/new" />)
- expect(container.querySelector('img')).toHaveAttribute('src', '/new')
+ const privatePhoto = '/api/v1/me/avatar?v=upload-0123456789abcdef0123456789abcdef'
+ rerender(<UserAvatar name="Сергей" src={privatePhoto} />)
+ expect(container.querySelector('img')).toHaveAttribute('src', privatePhoto)
 })
 
 it('keeps the filename on failed upload and clears it after success or preset selection', async () => {

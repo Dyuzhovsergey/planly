@@ -7,6 +7,7 @@ import type { Task } from './types'
 interface TaskCreateDialogProps {
   csrfToken: string
   timeZone: string
+  initialDate?: string
   fallbackFocusRef: RefObject<HTMLElement | null>
   onAuthenticationRequired: () => void
   onCancel: () => void
@@ -19,6 +20,7 @@ const focusableSelector = 'a, button, input, select, textarea, [tabindex]'
 export function TaskCreateDialog({
   csrfToken,
   timeZone,
+  initialDate,
   fallbackFocusRef,
   onAuthenticationRequired,
   onCancel,
@@ -38,9 +40,9 @@ export function TaskCreateDialog({
     return () => {
       document.body.style.overflow = previousOverflow
       if (returnTarget?.isConnected) {
-        returnTarget.focus()
+        returnTarget.focus({ preventScroll: true })
       } else {
-        fallbackTarget?.focus()
+        fallbackTarget?.focus({ preventScroll: true })
       }
     }
   }, [fallbackFocusRef])
@@ -102,6 +104,7 @@ export function TaskCreateDialog({
           autoFocus
           csrfToken={csrfToken}
           timeZone={timeZone}
+          initialDate={initialDate}
           onAuthenticationRequired={onAuthenticationRequired}
           onCancel={onCancel}
           onTaskCreated={onTaskCreated}

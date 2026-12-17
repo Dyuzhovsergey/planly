@@ -33,8 +33,14 @@ type fakeAuthService struct {
 	updatedUser        auth.User
 }
 
-func (service *fakeAuthService) Register(_ context.Context, input auth.RegisterInput) (auth.AuthResult, error) {
+func (service *fakeAuthService) StartRegistration(_ context.Context, input auth.RegisterInput, _ string) (auth.Challenge, error) {
 	service.registered = input
+	return auth.Challenge{Token: "pending"}, service.registerErr
+}
+func (service *fakeAuthService) ResendRegistration(context.Context, string, string) (auth.Challenge, error) {
+	return auth.Challenge{Token: "new"}, service.registerErr
+}
+func (service *fakeAuthService) VerifyRegistration(context.Context, string, string) (auth.AuthResult, error) {
 	return service.result, service.registerErr
 }
 
@@ -72,7 +78,7 @@ func (service *fakeAuthService) UpdateProfile(_ context.Context, userID string, 
 func TestRegisterSetsLocalSessionCookie(t *testing.T) {
 	service := &fakeAuthService{result: testAuthResult()}
 	router := newTestAuthRouter(service, false)
-	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/register", strings.NewReader(`{
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/register/start", strings.NewReader(`{
 		"username":"sergey",
 		"email":"user@example.com",
 		"password":"correct horse battery staple",
@@ -83,6 +89,13 @@ func TestRegisterSetsLocalSessionCookie(t *testing.T) {
 
 	router.ServeHTTP(response, request)
 
+	if response.Code != 202 || len(response.Result().Cookies()) != 0 || strings.Contains(response.Body.String(), "csrfToken") {
+		t.Fatalf("unexpected start: %d %s", response.Code, response.Body)
+	}
+	request = httptest.NewRequest("POST", "/api/v1/auth/register/verify", strings.NewReader(`{"token":"pending","code":"012345"}`))
+	request.Header.Set("Origin", testOrigin)
+	response = httptest.NewRecorder()
+	router.ServeHTTP(response, request)
 	if response.Code != http.StatusCreated {
 		t.Fatalf("status = %d, want %d; body=%s", response.Code, http.StatusCreated, response.Body.String())
 	}
@@ -179,6 +192,8 @@ func TestAuthMapsDomainErrors(t *testing.T) {
 		status int
 		code   string
 	}{
+		{name: "throttled", err: auth.ErrSendLimited, status: 429, code: "verification_rate_limited"},
+		{name: "no mail", err: auth.ErrMailUnavailable, status: 503, code: "verification_mail_unavailable"},
 		{name: "email conflict", err: auth.ErrEmailTaken, status: http.StatusConflict, code: "email_already_registered"},
 		{name: "username conflict", err: auth.ErrUsernameTaken, status: http.StatusConflict, code: "username_already_registered"},
 		{name: "invalid credentials", err: auth.ErrInvalidCredentials, status: http.StatusUnauthorized, code: "invalid_credentials"},
@@ -190,7 +205,7 @@ func TestAuthMapsDomainErrors(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			service := &fakeAuthService{registerErr: test.err}
 			router := newTestAuthRouter(service, false)
-			request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/register", strings.NewReader(`{"username":"sergey","email":"user@example.com","password":"correct horse battery staple","timeZone":"Europe/Moscow"}`))
+			request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/register/start", strings.NewReader(`{"username":"sergey","email":"user@example.com","password":"correct horse battery staple","timeZone":"Europe/Moscow"}`))
 			request.Header.Set("Origin", testOrigin)
 			response := httptest.NewRecorder()
 

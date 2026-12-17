@@ -43,6 +43,8 @@ services:
       DATABASE_URL: "postgres://${POSTGRES_USER:-planly}:${POSTGRES_PASSWORD:-planly_dev}@postgres:5432/${POSTGRES_DB:-planly}?sslmode=disable"
       APP_ORIGIN: ${APP_ORIGIN:-http://localhost:5173}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      PLANLY_YANDEX_EMAIL: ${PLANLY_YANDEX_EMAIL:-}
+      PLANLY_YANDEX_APP_PASSWORD: ${PLANLY_YANDEX_APP_PASSWORD:-}
     ports:
       - "127.0.0.1:${API_PORT:-8080}:8080"
     depends_on:

@@ -134,7 +134,7 @@ describe('session restoration', () => {
 
     expect(await screen.findByText('sergey')).toBeInTheDocument()
     await expectLocation('/app')
-    expect(screen.queryByText(/Часовая зона/)).not.toBeInTheDocument()
+    expect(within(screen.getByRole('complementary', { name: 'Основная навигация' })).queryByText(/Часовая зона/)).not.toBeInTheDocument()
     expect(screen.queryByText(authEnvelope.csrfToken)).not.toBeInTheDocument()
     expect(fetchMock).toHaveBeenCalledWith(
       '/api/v1/me',
@@ -356,6 +356,7 @@ describe('session restoration', () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(authenticationRequiredResponse())
+      .mockResolvedValueOnce(jsonResponse({ token: 'challenge', resendAfter: 60, expiresIn: 600 }, 202))
       .mockResolvedValueOnce(jsonResponse(authEnvelope, 201))
     vi.stubGlobal('fetch', fetchMock)
 
@@ -363,11 +364,20 @@ describe('session restoration', () => {
     await openRegistrationForm()
     await fillAndSubmitRegistration('new.user', 'new-user@example.com', '12345678')
 
+    const code = await screen.findByLabelText('Код из письма')
+    expect(code).toHaveAttribute('autocomplete', 'one-time-code')
+    await expectLocation('/register')
+    expect(screen.getByRole('button', { name: /Повторить через/ })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Подтвердить' })).toBeDisabled()
+    fireEvent.change(code, { target: { value: '01 23-45' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Подтвердить' }))
     expect(await screen.findByText('sergey')).toBeInTheDocument()
     await expectLocation('/app')
-    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+    expect(fetchMock.mock.calls[2][0]).toBe('/api/v1/auth/register/verify')
+    expect(JSON.parse(fetchMock.mock.calls[2][1].body)).toEqual({ token: 'challenge', code: '012345' })
     const [path, init] = fetchMock.mock.calls[1]
-    expect(path).toBe('/api/v1/auth/register')
+    expect(path).toBe('/api/v1/auth/register/start')
     expect(init).toEqual(expect.objectContaining({ method: 'POST', credentials: 'include' }))
     expect(new Headers(init.headers).get('Content-Type')).toBe('application/json')
     expect(JSON.parse(init.body as string)).toEqual({
@@ -378,6 +388,38 @@ describe('session restoration', () => {
     })
     expect(screen.queryByText(authEnvelope.csrfToken)).not.toBeInTheDocument()
     expect(storageSpy).not.toHaveBeenCalled()
+  })
+
+
+  it('handles a wrong code and rotates the challenge on resend without the password', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(authenticationRequiredResponse())
+      .mockResolvedValueOnce(jsonResponse({ token: 'first', resendAfter: 0, expiresIn: 600 }, 202))
+      .mockResolvedValueOnce(jsonResponse({ code: 'verification_code_invalid' }, 422))
+      .mockResolvedValueOnce(jsonResponse({ token: 'second', resendAfter: 60, expiresIn: 600 }, 202))
+      .mockResolvedValueOnce(jsonResponse({ code: 'verification_code_expired' }, 410))
+    vi.stubGlobal('fetch', fetchMock)
+    renderApplication()
+    await openRegistrationForm()
+    await fillAndSubmitRegistration()
+    const code = await screen.findByLabelText('Код из письма')
+    fireEvent.change(code, { target: { value: '111111' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Подтвердить' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Неверный код')
+    fireEvent.click(screen.getByRole('button', { name: 'Отправить код повторно' }))
+    expect(await screen.findByText(/Отправили новый код/)).toBeInTheDocument()
+    expect(fetchMock.mock.calls[3][0]).toBe('/api/v1/auth/register/resend')
+    expect(JSON.parse(fetchMock.mock.calls[3][1].body)).toEqual({ token: 'first' })
+    fireEvent.change(code, { target: { value: '000000' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Подтвердить' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Код больше не действует')
+    expect(JSON.parse(fetchMock.mock.calls[4][1].body)).toEqual({ token: 'second', code: '000000' })
+    expect(code).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Изменить почту' }))
+    expect(screen.getByLabelText('Email')).toHaveFocus()
+    expect(screen.getByLabelText('Пароль')).toHaveValue('')
+    expect(screen.getByLabelText('Логин')).toHaveValue('new.user')
+    await expectLocation('/register')
   })
 
   it('shows registration validation by field and focuses the first invalid field', async () => {
@@ -419,14 +461,14 @@ describe('session restoration', () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(authenticationRequiredResponse())
-      .mockResolvedValueOnce(jsonResponse(authEnvelope, 201))
+      .mockResolvedValueOnce(jsonResponse({ token: 'challenge', resendAfter: 60, expiresIn: 600 }, 202))
     vi.stubGlobal('fetch', fetchMock)
 
     renderApplication()
     await openRegistrationForm()
     await fillAndSubmitRegistration()
 
-    expect(await screen.findByText('sergey')).toBeInTheDocument()
+    expect(await screen.findByLabelText('Код из письма')).toBeInTheDocument()
     const [, init] = fetchMock.mock.calls[1]
     expect(JSON.parse(init.body as string)).toEqual({
       username: 'new.user',
@@ -501,8 +543,8 @@ describe('session restoration', () => {
     renderApplication()
     await openRegistrationForm()
     await fillAndSubmitRegistration()
-    expect(screen.getByRole('button', { name: 'Создаём аккаунт…' })).toBeDisabled()
-    fireEvent.click(screen.getByRole('button', { name: 'Создаём аккаунт…' }))
+    expect(screen.getByRole('button', { name: 'Отправляем код…' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Отправляем код…' }))
     expect(fetchMock).toHaveBeenCalledTimes(2)
 
     rejectRegistration?.(new TypeError('network unavailable'))
@@ -638,7 +680,31 @@ it('closes unchanged settings to the calendar without saving, including direct e
 })
 
 
-it('places settings after birthdays in desktop and mobile navigation', async () => {
+it('shows five accessible icon links on Android and keeps logout under the profile avatar', async () => {
+  vi.stubGlobal('Capacitor', { getPlatform: () => 'android' })
+  vi.stubGlobal('scrollTo', vi.fn())
+  vi.stubGlobal('fetch', vi.fn()
+    .mockResolvedValueOnce(jsonResponse(authEnvelope))
+    .mockResolvedValueOnce(new Response(null, { status: 204 })))
+  renderApplication('/tasks')
+  const nav = await screen.findByRole('navigation', { name: 'Основная навигация' })
+  const links = within(nav).getAllByRole('link')
+  expect(links.map(link => link.getAttribute('aria-label'))).toEqual([
+    'Календарь', 'Задачи', 'Заметки', 'Мероприятия', 'Дни рождения',
+  ])
+  expect(links.map(link => link.getAttribute('href'))).toEqual(['/app', '/tasks', '/notes', '/events', '/birthdays'])
+  expect(nav).toHaveTextContent(/^$/)
+  expect(nav.querySelectorAll('svg')).toHaveLength(5)
+  expect(links[1]).toHaveAttribute('aria-current', 'page')
+  expect(within(nav).queryByRole('button')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('link', { name: 'Настройки профиля' }))
+  await expectLocation('/settings')
+  expect(nav.querySelector('[aria-current]')).toBeNull()
+  fireEvent.click(await screen.findByRole('button', { name: 'Выйти' }))
+  await expectLocation('/login')
+})
+
+it('keeps labeled section links and settings in web navigation', async () => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse(authEnvelope)))
   renderApplication('/settings')
   await screen.findByLabelText('Отображаемое имя')
@@ -663,15 +729,18 @@ it('saves a preset with CSRF, refreshes the user and updates the account image',
  vi.stubGlobal('fetch', fetchMock)
  renderApplication('/settings')
  await screen.findByLabelText('Отображаемое имя')
- fireEvent.click(screen.getByRole('button', { name: 'Сиреневый фон, борода' }))
+ const preset = screen.getByRole('button', { name: 'Сиреневый фон, борода' })
+ const presetSrc = preset.querySelector('img')!.getAttribute('src')
+ expect(presetSrc).not.toContain('/api/')
+ fireEvent.click(preset)
  fireEvent.click(screen.getByRole('button', { name: 'Сохранить фото' }))
  await screen.findByText('Фото профиля обновлено.')
  const [, init] = fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT')!
  expect(JSON.parse(init!.body as string)).toEqual({ presetId: 'preset-2' })
  expect(new Headers(init!.headers).get('X-CSRF-Token')).toBe(authEnvelope.csrfToken)
  expect(init!.credentials).toBe('include')
- expect(screen.getAllByRole('link', { name: 'Настройки профиля' })[0].querySelector('img')).toHaveAttribute('src', current.avatarUrl)
+ expect(screen.getAllByRole('link', { name: 'Настройки профиля' })[0].querySelector('img')).toHaveAttribute('src', presetSrc)
  cleanup(); renderApplication('/settings')
  await screen.findByLabelText('Отображаемое имя')
- expect(screen.getAllByRole('link', { name: 'Настройки профиля' })[0].querySelector('img')).toHaveAttribute('src', current.avatarUrl)
+ expect(screen.getAllByRole('link', { name: 'Настройки профиля' })[0].querySelector('img')).toHaveAttribute('src', presetSrc)
 })

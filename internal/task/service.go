@@ -27,6 +27,9 @@ func NewService(repository Repository) *Service {
 func (service *Service) Create(ctx context.Context, userID string, input CreateInput) (Task, error) {
 	title := strings.TrimSpace(input.Title)
 	fields := validateTaskText(title, input.Description)
+	if !ValidColor(input.Color) {
+		fields["color"] = []string{"must be a supported task color"}
+	}
 
 	schedule, scheduleFields := parseSchedule(input.Schedule)
 	for field, messages := range scheduleFields {
@@ -39,6 +42,7 @@ func (service *Service) Create(ctx context.Context, userID string, input CreateI
 	return service.repository.Create(ctx, userID, CreateParams{
 		Title:       title,
 		Description: input.Description,
+		Color:       input.Color,
 		Schedule:    schedule,
 	})
 }
@@ -81,8 +85,12 @@ func (service *Service) Update(ctx context.Context, userID, taskID string, input
 		params.Schedule = &schedule
 	}
 	params.Completed = input.Completed
-	if input.Title == nil && input.Description == nil && input.Schedule == nil && input.Completed == nil {
-		fields["body"] = []string{"must contain at least one of title, description, schedule, or completed"}
+	params.Color = input.Color
+	if input.Color != nil && !ValidColor(*input.Color) {
+		fields["color"] = []string{"must be a supported task color"}
+	}
+	if input.Title == nil && input.Description == nil && input.Schedule == nil && input.Completed == nil && input.Color == nil {
+		fields["body"] = []string{"must contain at least one of title, description, schedule, completed, or color"}
 	}
 	if len(fields) != 0 {
 		return Task{}, &ValidationError{Fields: fields}

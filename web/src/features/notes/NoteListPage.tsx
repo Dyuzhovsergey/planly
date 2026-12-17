@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { isAndroidApp } from '../../shared/android'
 import { ApiError } from '../../shared/api/client'
 import { Modal } from '../../shared/ui/Modal'
 import { NotesIcon, TasksIcon, PlusIcon } from '../../shared/ui/icons'
@@ -9,6 +10,7 @@ const typeChoiceClass = 'group flex min-h-36 cursor-pointer flex-col items-start
 const typeIconClass = 'grid size-11 place-items-center rounded-xl bg-[var(--color-accent-soft)] text-[var(--color-accent-strong)]'
 interface Props {csrfToken:string;onAuthenticationRequired:()=>void}
 export function NoteListPage({csrfToken,onAuthenticationRequired}:Props) {
+ const androidApp = isAndroidApp()
  const [data,setData]=useState<{items:Note[];error:boolean}|null>(null)
  const [revision,setRevision]=useState(0)
  const [dialog,setDialog]=useState<Note|'choose'|'text'|'checklist'|null>(null)
@@ -23,8 +25,21 @@ export function NoteListPage({csrfToken,onAuthenticationRequired}:Props) {
  },[revision,onAuthenticationRequired])
  return <section className="planly-card min-w-0 p-4 sm:p-6" ref={panelRef} tabIndex={-1} aria-labelledby="notes-heading">
   <div className="mb-5 flex items-start justify-between gap-3"><div><p className="planly-eyebrow">Мысли и списки</p><h1 id="notes-heading" className="mt-1 text-2xl font-semibold">Заметки</h1><p className="mt-1 text-sm text-[var(--color-muted)]">Сохраните идеи текстом или составьте чек-лист.</p></div><button ref={createRef} type="button" className="planly-button-primary size-11 shrink-0 p-0" aria-label="Добавить заметку" onClick={()=>setDialog('choose')}><PlusIcon/></button></div>
-  {notice&&<SuccessNotice className="mb-4">{notice}</SuccessNotice>}
-  {!data?<p role="status">Загружаем заметки…</p>:data.error?<div role="alert" className="planly-error">Не удалось загрузить заметки.<button type="button" className="planly-button-secondary ml-2" onClick={refresh}>Повторить</button></div>:!data.items.length?<p className="rounded-2xl bg-[var(--color-surface-muted)] p-6 text-[var(--color-muted)]">Заметок пока нет. Добавьте первую.</p>:<ul className="grid gap-3 sm:grid-cols-2">{data.items.map(note=><li key={note.id} className="planly-interactive-card min-w-0 rounded-2xl border border-[var(--color-border)] p-4"><button type="button" className="min-h-11 w-full cursor-pointer rounded-md text-left focus-visible:outline-2 focus-visible:outline-[var(--color-focus)]" onClick={()=>setDialog(note)}><span className="text-xs text-[var(--color-accent-strong)]">{note.kind==='text'?'Текст':'Чек-лист'}</span><span className="mt-1 block break-words font-semibold">{note.title}</span><span className="mt-2 block whitespace-pre-wrap break-words text-sm text-[var(--color-muted)]">{note.kind==='text'?note.body.slice(0,240):`${note.items.filter(i=>i.checked).length} из ${note.items.length} выполнено\n${note.items.slice(0,3).map(i=>`${i.checked?'✓':'○'} ${i.text}`).join('\n')}`}</span><span className="mt-3 block text-xs text-[var(--color-accent-strong)]">Открыть заметку</span></button></li>)}</ul>}
+  {notice&&<SuccessNotice onDismiss={() => setNotice('')} className="mb-4">{notice}</SuccessNotice>}
+  {!data?<p role="status">Загружаем заметки…</p>:data.error?<div role="alert" className="planly-error">Не удалось загрузить заметки.<button type="button" className="planly-button-secondary ml-2" onClick={refresh}>Повторить</button></div>:!data.items.length?<p className="rounded-2xl bg-[var(--color-surface-muted)] p-6 text-[var(--color-muted)]">Заметок пока нет. Добавьте первую.</p>:<ul className="grid gap-3 sm:grid-cols-2">
+   {data.items.map(note => (
+    <li key={note.id} className="planly-interactive-card min-w-0 rounded-2xl border border-[var(--color-border)]">
+     <button type="button" className="min-h-12 w-full cursor-pointer rounded-2xl p-4 text-left focus-visible:outline-2 focus-visible:outline-[var(--color-focus)]" onClick={() => setDialog(note)}>
+      <span className="text-xs text-[var(--color-accent-strong)]">{note.kind === 'text' ? 'Текст' : 'Чек-лист'}</span>
+      <span className="mt-1 block break-words font-semibold">{note.title}</span>
+      <span className="mt-2 block whitespace-pre-wrap break-words text-sm text-[var(--color-muted)]">
+       {note.kind === 'text' ? note.body.slice(0, 240) : `${note.items.filter(item => item.checked).length} из ${note.items.length} выполнено\n${note.items.slice(0, 3).map(item => `${item.checked ? '✓' : '○'} ${item.text}`).join('\n')}`}
+      </span>
+      {!androidApp && <span className="mt-3 block text-xs text-[var(--color-accent-strong)]">Открыть заметку</span>}
+     </button>
+    </li>
+   ))}
+  </ul>}
   {dialog==='choose'&&<Modal title="Добавить заметку" fallbackFocusRef={createRef} onClose={()=>setDialog(null)}>
     <p className="mb-4 text-sm text-[var(--color-muted)]">Какую заметку хотите создать?</p>
     <div className="grid gap-3 sm:grid-cols-2">

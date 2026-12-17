@@ -10,6 +10,9 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/Dyuzhovsergey/planly/internal/event"
+	"github.com/Dyuzhovsergey/planly/internal/task"
 )
 
 var uuidPattern = regexp.MustCompile(`^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$`)
@@ -57,6 +60,12 @@ func normalizeContent(k Kind, c Content) (Content, error) {
 	}
 	if k == Task && (c.Location != "" || c.Link != "") {
 		return c, invalid("body")
+	}
+	if !event.ValidReminderMinutes(c.ReminderMinutes) || (k == Task && c.ReminderMinutes != 0) {
+		return c, invalid("reminderMinutes")
+	}
+	if !task.ValidColor(c.Color) || (k == Event && c.Color != "") {
+		return c, invalid("color")
 	}
 	c.Location, ok = text(c.Location, 0, 500)
 	if !ok {
@@ -233,11 +242,17 @@ func anchor(d Definition) time.Time {
 	return t.In(zone)
 }
 func apply(c Content, p Patch) Content {
+	if p.ReminderMinutes != nil {
+		c.ReminderMinutes = *p.ReminderMinutes
+	}
 	if p.Title != nil {
 		c.Title = *p.Title
 	}
 	if p.Description != nil {
 		c.Description = *p.Description
+	}
+	if p.Color != nil {
+		c.Color = *p.Color
 	}
 	if p.Location != nil {
 		c.Location = *p.Location
@@ -251,14 +266,20 @@ func apply(c Content, p Patch) Content {
 	return c
 }
 func empty(p Patch) bool {
-	return p.Title == nil && p.Description == nil && p.Location == nil && p.Link == nil && p.Schedule == nil && p.Recurrence == nil && p.Completed == nil
+	return p.ReminderMinutes == nil && p.Title == nil && p.Description == nil && p.Color == nil && p.Location == nil && p.Link == nil && p.Schedule == nil && p.Recurrence == nil && p.Completed == nil
 }
 func copyOverrides(to Patch, p Patch, normalized Content) Patch {
+	if p.ReminderMinutes != nil {
+		to.ReminderMinutes = &normalized.ReminderMinutes
+	}
 	if p.Title != nil {
 		to.Title = &normalized.Title
 	}
 	if p.Description != nil {
 		to.Description = &normalized.Description
+	}
+	if p.Color != nil {
+		to.Color = &normalized.Color
 	}
 	if p.Location != nil {
 		to.Location = &normalized.Location

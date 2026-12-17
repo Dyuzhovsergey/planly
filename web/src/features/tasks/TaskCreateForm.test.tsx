@@ -1,5 +1,5 @@
 import { changeField } from '../../shared/ui/date-time-testing'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { TaskCreateForm } from './TaskCreateForm'
@@ -64,6 +64,22 @@ afterEach(() => {
 })
 
 describe('TaskCreateForm', () => {
+  it('offers eight task colors and saves the selected palette key', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ ...timedTask, color: 'teal' }, 201))
+    vi.stubGlobal('fetch', fetchMock)
+    renderForm()
+    fillTimedTask()
+
+    expect(within(screen.getByRole('group', { name: 'Цвет задачи' })).getAllByRole('radio')).toHaveLength(8)
+    expect(screen.getByRole('radio', { name: 'Оранжевый' })).toBeChecked()
+    fireEvent.click(screen.getByRole('radio', { name: 'Бирюзовый' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Создать задачу' }))
+
+    await screen.findByRole('status')
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).color).toBe('teal')
+    expect(screen.getByRole('radio', { name: 'Оранжевый' })).toBeChecked()
+  })
+
   it('focuses the title on request and exposes cancellation', () => {
     const onCancel = vi.fn()
 

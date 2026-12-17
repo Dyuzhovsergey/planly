@@ -21,6 +21,7 @@ func (err *ValidationError) Error() string {
 type CreateInput struct {
 	Title       string
 	Description string
+	Color       string
 	Schedule    ScheduleInput
 }
 
@@ -28,6 +29,7 @@ type CreateInput struct {
 type UpdateInput struct {
 	Title       *string
 	Description *string
+	Color       *string
 	Schedule    *ScheduleInput
 	Completed   *bool
 }
@@ -143,8 +145,19 @@ type Task struct {
 	UserID      string
 	Title       string
 	Description string
+	Color       string
 	Schedule    Schedule
 	CompletedAt *time.Time
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
+}
+
+// ValidColor accepts the built-in palette and an empty value for the default color.
+func ValidColor(value string) bool {
+	switch value {
+	case "", "orange", "amber", "coral", "pink", "lavender", "blue", "teal", "green":
+		return true
+	default:
+		return false
+	}
 }

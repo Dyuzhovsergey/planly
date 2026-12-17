@@ -21,7 +21,7 @@ var _ event.Repository = (*EventRepository)(nil)
 func NewEventRepository(pool *pgxpool.Pool) *EventRepository { return &EventRepository{pool: pool} }
 
 const eventColumns = `id, user_id, title, description, location, link,
- starts_at, ends_at, starts_on, ends_on, created_at, updated_at`
+ starts_at, ends_at, starts_on, ends_on, created_at, updated_at, reminder_minutes`
 
 // Create stores validated event fields for the separately supplied trusted owner.
 func (r *EventRepository) Create(ctx context.Context, userID string, params event.CreateParams) (event.Event, error) {
@@ -30,9 +30,9 @@ func (r *EventRepository) Create(ctx context.Context, userID string, params even
 		return event.Event{}, err
 	}
 	result, err := scanEvent(r.pool.QueryRow(ctx, `INSERT INTO events
-  (user_id, title, description, location, link, starts_at, ends_at, starts_on, ends_on)
-  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING `+eventColumns,
-		userID, params.Title, params.Description, params.Location, params.Link, start, end, startDate, endDate))
+  (user_id, title, description, location, link, starts_at, ends_at, starts_on, ends_on, reminder_minutes)
+  VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING `+eventColumns,
+		userID, params.Title, params.Description, params.Location, params.Link, start, end, startDate, endDate, params.ReminderMinutes))
 	if err != nil {
 		return event.Event{}, fmt.Errorf("insert event: %w", err)
 	}
@@ -54,7 +54,7 @@ func (r *EventRepository) Update(ctx context.Context, userID, eventID string, pa
 	if err != nil {
 		return event.Event{}, err
 	}
-	if params.Title == nil && params.Description == nil && params.Location == nil && params.Link == nil && params.Schedule == nil {
+	if params.Title == nil && params.Description == nil && params.Location == nil && params.Link == nil && params.Schedule == nil && params.ReminderMinutes == nil {
 		return event.Event{}, event.ErrEmptyUpdate
 	}
 	var start, end, startDate, endDate any
@@ -73,12 +73,13 @@ func (r *EventRepository) Update(ctx context.Context, userID, eventID string, pa
   ends_at=CASE WHEN $11::boolean THEN $13::timestamptz ELSE ends_at END,
   starts_on=CASE WHEN $11::boolean THEN $14::date ELSE starts_on END,
   ends_on=CASE WHEN $11::boolean THEN $15::date ELSE ends_on END,
+  reminder_minutes=COALESCE($16::integer, reminder_minutes),
   updated_at=now()
   WHERE user_id=$1 AND id=$2 RETURNING `+eventColumns,
 		userID, id, params.Title != nil, optionalStringValue(params.Title),
 		params.Description != nil, optionalStringValue(params.Description),
 		params.Location != nil, optionalStringValue(params.Location),
-		params.Link != nil, optionalStringValue(params.Link), params.Schedule != nil, start, end, startDate, endDate)))
+		params.Link != nil, optionalStringValue(params.Link), params.Schedule != nil, start, end, startDate, endDate, params.ReminderMinutes)))
 }
 
 // Delete permanently removes an owned event; foreign and missing events look identical.
@@ -163,7 +164,7 @@ func scanEvent(row rowScanner) (event.Event, error) {
 	var start, end pgtype.Timestamptz
 	var startDate, endDate pgtype.Date
 	err := row.Scan(&result.ID, &result.UserID, &result.Title, &result.Description, &result.Location, &result.Link,
-		&start, &end, &startDate, &endDate, &result.CreatedAt, &result.UpdatedAt)
+		&start, &end, &startDate, &endDate, &result.CreatedAt, &result.UpdatedAt, &result.ReminderMinutes)
 	if err != nil {
 		return event.Event{}, err
 	}

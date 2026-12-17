@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { ApiError } from '../../shared/api/client'
+import { avatarPresets, presetForAvatarURL } from '../../shared/ui/avatar-presets'
 import { UserAvatar } from '../../shared/ui/UserAvatar'
 import { SuccessNotice } from '../../shared/ui/SuccessNotice'
 import type { AuthEnvelope, User } from '../session/types'
-import { avatarPresets, presetURL, type AvatarChange } from './avatar'
+import type { AvatarChange } from './avatar'
 
 export function AvatarSettings({ user, onSave, onAuthenticationRequired }: { user: User; onSave: (change: AvatarChange) => Promise<AuthEnvelope>; onAuthenticationRequired: () => void }) {
   const fileInput = useRef<HTMLInputElement>(null)
@@ -30,8 +31,9 @@ export function AvatarSettings({ user, onSave, onAuthenticationRequired }: { use
           : 'Не удалось обновить фото. Проверьте соединение и повторите попытку. Если ответ потерян, обновите страницу для проверки сохранённого изображения.')
     } finally { setBusy(false) }
   }
-  const selectedPreset = selection?.type === 'preset' ? selection.presetId : null
-  const source = selectedPreset ? presetURL(selectedPreset) : selection?.type === 'upload' ? preview : user.avatarUrl
+  const selectedPreset = selection?.type === 'preset' ? avatarPresets.find(({ id }) => id === selection.presetId) : undefined
+  const activePreset = selection ? selectedPreset : presetForAvatarURL(user.avatarUrl)
+  const source = selection?.type === 'upload' ? preview : selectedPreset?.src ?? user.avatarUrl
   return <section className="planly-card mt-6 space-y-4 p-5 sm:p-6" aria-labelledby="avatar-heading" aria-busy={busy}>
     <h2 id="avatar-heading" className="text-lg font-semibold">Фото профиля</h2>
     <div className="flex items-center gap-4">
@@ -41,8 +43,8 @@ export function AvatarSettings({ user, onSave, onAuthenticationRequired }: { use
     <fieldset disabled={busy} className="min-w-0 space-y-4">
       <legend className="sr-only">Выбор изображения профиля</legend>
       <div className="grid max-w-sm grid-cols-5 gap-2" role="group" aria-label="Готовые аватары">
-        {avatarPresets.map((preset) => <button key={preset.id} type="button" aria-label={preset.label} aria-pressed={selectedPreset === preset.id || (!selection && Boolean(user.avatarUrl?.endsWith(`v=${preset.id}`)))} onClick={() => choose({ type: 'preset', presetId: preset.id })} className="min-h-11 min-w-11 rounded-full border-2 border-transparent p-1 transition-colors hover:bg-[var(--color-surface-muted)] aria-pressed:border-[var(--color-accent-strong)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus)]">
-          <img className="aspect-square w-full rounded-full object-cover" src={presetURL(preset.id)} alt="" loading="lazy" />
+        {avatarPresets.map((preset) => <button key={preset.id} type="button" aria-label={preset.label} aria-pressed={activePreset?.id === preset.id} onClick={() => choose({ type: 'preset', presetId: preset.id })} className="min-h-11 min-w-11 rounded-full border-2 border-transparent p-1 transition-colors hover:bg-[var(--color-surface-muted)] aria-pressed:border-[var(--color-accent-strong)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus)]">
+          <img className="aspect-square w-full rounded-full object-cover" src={preset.src} alt="" loading="lazy" decoding="async" />
         </button>)}
       </div>
       <div>
@@ -69,7 +71,7 @@ export function AvatarSettings({ user, onSave, onAuthenticationRequired }: { use
       </div>
     </fieldset>
     {error && <p className="planly-error" role="alert">{error}</p>}
-    {notice && <SuccessNotice>Фото профиля обновлено.</SuccessNotice>}
+    {notice && <SuccessNotice onDismiss={() => setNotice(false)}>Фото профиля обновлено.</SuccessNotice>}
     <p className="text-xs text-[var(--color-muted)]">Фото сохраняется отдельно от остальных настроек. Без фото показывается первая буква имени.</p>
   </section>
 }

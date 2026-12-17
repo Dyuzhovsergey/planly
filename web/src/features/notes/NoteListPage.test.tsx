@@ -17,6 +17,23 @@ beforeEach(()=>{
 afterEach(()=>{cleanup();vi.unstubAllGlobals()})
 function page(){const auth=vi.fn();render(<NoteListPage csrfToken="csrf" onAuthenticationRequired={auth}/>);return auth}
 async function open(){fireEvent.click(await screen.findByRole('button',{name:/Идея/}));return screen.findByRole('dialog')}
+it('opens an Android note by tapping its card without an extra label', async () => {
+ vi.stubGlobal('Capacitor', { getPlatform: () => 'android' })
+ page()
+ const card = await screen.findByRole('button', { name: /Идея/ })
+ expect(screen.queryByText('Открыть заметку')).not.toBeInTheDocument()
+ fireEvent.click(card)
+ const dialog = await screen.findByRole('dialog')
+ expect(dialog).toHaveFocus()
+ expect(screen.getByLabelText('Название')).toHaveValue('Идея')
+ fireEvent.change(screen.getByLabelText('Текст заметки'), { target: { value: 'Обновлённый текст' } })
+ const save = within(dialog).getByRole('button', { name: 'Сохранить' })
+ expect(save.closest('form')).toBeNull()
+ fireEvent.click(save)
+ await screen.findByText('Заметка сохранена.')
+ const call = fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT')!
+ expect(JSON.parse(call[1].body)).toMatchObject({ title: 'Идея', body: 'Обновлённый текст' })
+})
 it('creates checklist, edits and marks items, replaces with revision and deletes with confirmation',async()=>{
  page();await screen.findByText('Идея');fireEvent.click(screen.getByLabelText('Добавить заметку'))
  fireEvent.click(screen.getByRole('button',{name:/Чек-лист/}))

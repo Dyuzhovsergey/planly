@@ -18,6 +18,7 @@ var (
 type CreateParams struct {
 	Title       string
 	Description string
+	Color       string
 	Schedule    Schedule
 }
 
@@ -25,6 +26,7 @@ type CreateParams struct {
 type UpdateParams struct {
 	Title       *string
 	Description *string
+	Color       *string
 	Schedule    *Schedule
 	Completed   *bool
 }
